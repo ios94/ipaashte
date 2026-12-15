@@ -50,7 +50,7 @@ jobs:
       - name: Install tools & iOS SDK
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y -qq clang lld llvm python3-pip zip unzip curl git build-essential libssl-dev
+          sudo apt-get install -y -qq clang lld llvm python3-pip zip unzip curl git build-essential libssl-dev libplist-dev pkg-config
           pip3 install --break-system-packages --quiet pillow lief
           git clone --depth 1 https://github.com/theos/sdks.git /tmp/ios-sdks
           git clone --depth 1 https://github.com/ProcursusTeam/ldid.git /tmp/ldid && make -C /tmp/ldid -j4 && sudo make -C /tmp/ldid install
