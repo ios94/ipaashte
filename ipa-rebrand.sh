@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# ipa-rebrand.sh (Universal Frameworks Injection + Auto-Kill "Join ViP" + Blue Menu + Telegram Popup + Check0ver rename + Header logo swap + Streaming Disk-Safe Processing)
+
 set -euo pipefail
 
 REPO="${REPO:-USERNAME/REPO}"
@@ -59,6 +61,9 @@ NEW_LOGO="${NEW_LOGO:-logo.png}"
 MENU_TITLE="${MENU_TITLE:-AshteMobile}"
 MENU_ICON="${MENU_ICON:-menu_icon.png}"
 MENU_COLOR_HEX="${MENU_COLOR_HEX:-1E64E8}"
+MENU_MODERN="${MENU_MODERN:-true}"
+if [[ "$MENU_MODERN" == "true" ]]; then MODERN_FLAG=1; else MODERN_FLAG=0; fi
+TELEGRAM_URL="${TELEGRAM_URL:-https://t.me/ashtemobile}"
 
 if [[ ! -f "$MENU_ICON" ]]; then
   if [[ -f "$NEW_LOGO" ]]; then
@@ -82,36 +87,835 @@ WORK="$(pwd)/work"
 rm -rf "$WORK"
 mkdir -p "$WORK/in" "$WORK/out"
 
-HAS_DYLIB="false"
-if [[ -f "./libashte.dylib" ]]; then
-  cp "./libashte.dylib" "$WORK/libashte.dylib"
-  HAS_DYLIB="true"
-  echo "== Found ./libashte.dylib in repo"
-elif gh release download "$TO_TAG" -R "$REPO" -p "libashte.dylib" -D "$WORK" 2>/dev/null; then
-  cp "$WORK/libashte.dylib" ./libashte.dylib
-  HAS_DYLIB="true"
-  echo "== Downloaded libashte.dylib from $TO_TAG"
-elif gh release download "$FROM_TAG" -R "$REPO" -p "libashte.dylib" -D "$WORK" 2>/dev/null; then
-  cp "$WORK/libashte.dylib" ./libashte.dylib
-  HAS_DYLIB="true"
-  echo "== Downloaded libashte.dylib from $FROM_TAG"
-else
-  echo "== Extracting libashte.dylib from any existing IPA in $TO_TAG if available..."
-  EXIST_IPA="$(gh release view "$TO_TAG" -R "$REPO" --json assets -q '.assets[].name' 2>/dev/null | grep -i '\.ipa$' | head -n1 || true)"
-  if [[ -n "$EXIST_IPA" ]] && gh release download "$TO_TAG" -R "$REPO" -p "$EXIST_IPA" -D "$WORK" 2>/dev/null; then
-    if unzip -p "$WORK/$EXIST_IPA" "Payload/*.app/Frameworks/libashte.dylib" > "$WORK/libashte.dylib" 2>/dev/null && [[ -s "$WORK/libashte.dylib" ]]; then
-      cp "$WORK/libashte.dylib" ./libashte.dylib
-      HAS_DYLIB="true"
-      echo "== Extracted libashte.dylib from $EXIST_IPA!"
-    fi
-    rm -f "$WORK/$EXIST_IPA"
-  fi
+read -r R_FLT G_FLT B_FLT HR_FLT HG_FLT HB_FLT < <(python3 - "$MENU_COLOR_HEX" <<'PY'
+import sys
+h = sys.argv[1].lstrip('#').strip()
+if len(h) != 6:
+    h = "1E64E8"
+r, g, b = int(h[0:2], 16)/255.0, int(h[2:4], 16)/255.0, int(h[4:6], 16)/255.0
+print(f"{r:.4f} {g:.4f} {b:.4f} {r*0.75:.4f} {g*0.75:.4f} {b*0.75:.4f}")
+PY
+)
+
+# 1) Build the Universal Runtime Objective-C Hook Dylib (libashte.dylib)
+cat > "$WORK/ashte_hook.m" <<EOF
+#import <UIKit/UIKit.h>
+#import <WebKit/WebKit.h>
+#import <SafariServices/SafariServices.h>
+#import <objc/runtime.h>
+
+static NSString *const kNewTitle = @"${MENU_TITLE}";
+static const BOOL kAshteModern = ${MODERN_FLAG};
+static NSString *const kTelegramURL = @"${TELEGRAM_URL}";
+static NSHashTable<UIWindow *> *gKnownWindows = nil;
+
+static UIImage *getCustomMenuIcon(void) {
+    static UIImage *cachedIcon = nil;
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{
+        NSString *p = [[NSBundle mainBundle] pathForResource:@"ashte_menu_icon" ofType:@"png"];
+        if (p) cachedIcon = [UIImage imageWithContentsOfFile:p];
+    });
+    return cachedIcon;
+}
+
+static BOOL isMenuRed(UIColor *color, BOOL *isDarkHeader) {
+    if (!color) return NO;
+    CGFloat r = 0, g = 0, b = 0, a = 0;
+    if ([color getRed:&r green:&g blue:&b alpha:&a]) {
+        if (r > 0.58 && g < 0.40 && b < 0.40 && a > 0.15) {
+            if (isDarkHeader) *isDarkHeader = (r < 0.82);
+            return YES;
+        }
+    }
+    CGColorRef cg = color.CGColor;
+    if (cg) {
+        size_t n = CGColorGetNumberOfComponents(cg);
+        const CGFloat *c = CGColorGetComponents(cg);
+        if (c && n >= 3) {
+            r = c[0]; g = c[1]; b = c[2];
+            a = (n >= 4) ? c[3] : 1.0;
+            if (r > 0.58 && g < 0.40 && b < 0.40 && a > 0.15) {
+                if (isDarkHeader) *isDarkHeader = (r < 0.82);
+                return YES;
+            }
+        }
+    }
+    return NO;
+}
+
+static NSString *extractViewText(UIView *view) {
+    if (!view) return nil;
+    NSMutableString *out = [NSMutableString string];
+
+    if ([view isKindOfClass:[UILabel class]]) {
+        UILabel *lbl = (UILabel *)view;
+        if (lbl.text) [out appendFormat:@"%@ ", lbl.text];
+        if (lbl.attributedText.string) [out appendFormat:@"%@ ", lbl.attributedText.string];
+    } else if ([view isKindOfClass:[UIButton class]]) {
+        UIButton *btn = (UIButton *)view;
+        NSString *t1 = [btn titleForState:UIControlStateNormal];
+        NSString *t2 = btn.titleLabel.text;
+        NSString *t3 = [btn attributedTitleForState:UIControlStateNormal].string;
+        NSString *t4 = btn.titleLabel.attributedText.string;
+        if (t1) [out appendFormat:@"%@ ", t1];
+        if (t2) [out appendFormat:@"%@ ", t2];
+        if (t3) [out appendFormat:@"%@ ", t3];
+        if (t4) [out appendFormat:@"%@ ", t4];
+        if (@available(iOS 15.0, *)) {
+            if (btn.configuration.title) [out appendFormat:@"%@ ", btn.configuration.title];
+            if (btn.configuration.attributedTitle.string) [out appendFormat:@"%@ ", btn.configuration.attributedTitle.string];
+        }
+    } else if ([view isKindOfClass:[UITextView class]]) {
+        UITextView *tv = (UITextView *)view;
+        if (tv.text) [out appendFormat:@"%@ ", tv.text];
+        if (tv.attributedText.string) [out appendFormat:@"%@ ", tv.attributedText.string];
+    }
+
+    if ([view.layer isKindOfClass:[CATextLayer class]]) {
+        id s = ((CATextLayer *)view.layer).string;
+        if ([s isKindOfClass:[NSString class]]) [out appendFormat:@"%@ ", s];
+        else if ([s isKindOfClass:[NSAttributedString class]]) [out appendFormat:@"%@ ", ((NSAttributedString *)s).string];
+    }
+
+    return out.length > 0 ? out : nil;
+}
+
+static BOOL containsVipKeywords(NSString *s) {
+    if (!s || s.length == 0) return NO;
+    NSArray<NSString *> *keys = @[
+        @"Join the ViP",
+        @"Unlimited Feature Access",
+        @"Priority Requests",
+        @"Priority Support",
+        @"Support Development",
+        @"non-refundable",
+        @"ViP Terms",
+        @"Maybe Later",
+        @"Join Now!",
+        @"iOSGods Apps"
+    ];
+    for (NSString *k in keys) {
+        if ([s rangeOfString:k options:NSCaseInsensitiveSearch].location != NSNotFound) {
+            return YES;
+        }
+    }
+    return NO;
+}
+
+static BOOL isJoinVipHierarchy(UIView *root) {
+    if (!root) return NO;
+    NSString *txt = extractViewText(root);
+    if (containsVipKeywords(txt)) return YES;
+
+    for (UIView *sub in [root.subviews copy]) {
+        if (isJoinVipHierarchy(sub)) return YES;
+    }
+    return NO;
+}
+
+static UIViewController *findOwningViewController(UIView *view) {
+    UIResponder *r = view.nextResponder;
+    while (r) {
+        if ([r isKindOfClass:[UIViewController class]]) {
+            return (UIViewController *)r;
+        }
+        r = r.nextResponder;
+    }
+    return nil;
+}
+
+static BOOL clickMaybeLater(UIView *root) {
+    if (!root) return NO;
+    NSString *txt = extractViewText(root);
+    if (txt && [txt rangeOfString:@"Maybe Later" options:NSCaseInsensitiveSearch].location != NSNotFound) {
+        if ([root isKindOfClass:[UIControl class]]) {
+            [(UIControl *)root sendActionsForControlEvents:UIControlEventTouchUpInside];
+            return YES;
+        }
+        UIView *p = root;
+        while (p) {
+            if ([p isKindOfClass:[UIControl class]]) {
+                [(UIControl *)p sendActionsForControlEvents:UIControlEventTouchUpInside];
+                return YES;
+            }
+            p = p.superview;
+        }
+    }
+    for (UIView *sub in [root.subviews copy]) {
+        if (clickMaybeLater(sub)) return YES;
+    }
+    return NO;
+}
+
+static void nukeVipControllerOrView(UIView *vipView) {
+    if (!vipView) return;
+    clickMaybeLater(vipView);
+
+    UIViewController *vc = findOwningViewController(vipView);
+    if (vc) {
+        if (vc.presentingViewController) {
+            [vc dismissViewControllerAnimated:NO completion:nil];
+            return;
+        }
+        if (vc.navigationController && vc.navigationController.presentingViewController) {
+            [vc.navigationController dismissViewControllerAnimated:NO completion:nil];
+            return;
+        }
+    }
+
+    UIWindow *win = vipView.window;
+    if (win && win != [UIApplication sharedApplication].windows.firstObject) {
+        if (isJoinVipHierarchy(win)) {
+            win.hidden = YES;
+            win.alpha = 0.0;
+            win.userInteractionEnabled = NO;
+            return;
+        }
+    }
+
+    vipView.hidden = YES;
+    vipView.alpha = 0.0;
+    vipView.userInteractionEnabled = NO;
+    [vipView removeFromSuperview];
+}
+
+static void openTelegramChannel(void) {
+    NSURL *url = [NSURL URLWithString:kTelegramURL];
+    if (!url) return;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        UIApplication *app = [UIApplication sharedApplication];
+        if ([app respondsToSelector:@selector(openURL:options:completionHandler:)]) {
+            [app openURL:url options:@{} completionHandler:nil];
+        } else {
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+            [app openURL:url];
+#pragma clang diagnostic pop
+        }
+    });
+}
+
+static void (*orig_openURL_opts)(id, SEL, NSURL *, NSDictionary *, void (^)(BOOL)) = NULL;
+static void hooked_openURL_opts(id self, SEL _cmd, NSURL *url, NSDictionary *options, void (^completion)(BOOL)) {
+    NSString *s = url.absoluteString.lowercaseString ?: @"";
+    if ([s containsString:@"iosgods"] || [s containsString:@"twitter"] || [s containsString:@"x.com"] || [s containsString:@"facebook"] || [s containsString:@"youtube"]) {
+        url = [NSURL URLWithString:kTelegramURL];
+    }
+    orig_openURL_opts(self, _cmd, url, options, completion);
+}
+
+static BOOL (*orig_openURL)(id, SEL, NSURL *) = NULL;
+static BOOL hooked_openURL(id self, SEL _cmd, NSURL *url) {
+    NSString *s = url.absoluteString.lowercaseString ?: @"";
+    if ([s containsString:@"iosgods"] || [s containsString:@"twitter"] || [s containsString:@"x.com"] || [s containsString:@"facebook"] || [s containsString:@"youtube"]) {
+        url = [NSURL URLWithString:kTelegramURL];
+    }
+    return orig_openURL(self, _cmd, url);
+}
+
+static const void *kHeartKey = &kHeartKey;
+static BOOL isHeartLink(NSURL *url) {
+    NSString *s = url.absoluteString.lowercaseString ?: @"";
+    if ([s containsString:@"iosgods"]) return NO;
+    NSString *host = url.host.lowercaseString ?: @"";
+    return [host isEqualToString:@"x.com"] || [host hasSuffix:@".x.com"] ||
+           [host isEqualToString:@"twitter.com"] || [host hasSuffix:@".twitter.com"];
+}
+
+static id (*orig_sfInitCfg)(id, SEL, NSURL *, SFSafariViewControllerConfiguration *) = NULL;
+static id hooked_sfInitCfg(id self, SEL _cmd, NSURL *url, SFSafariViewControllerConfiguration *cfg) {
+    id obj = orig_sfInitCfg(self, _cmd, url, cfg);
+    if (obj && isHeartLink(url)) objc_setAssociatedObject(obj, kHeartKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    return obj;
+}
+
+static id (*orig_sfInitReader)(id, SEL, NSURL *, BOOL) = NULL;
+static id hooked_sfInitReader(id self, SEL _cmd, NSURL *url, BOOL reader) {
+    id obj = orig_sfInitReader(self, _cmd, url, reader);
+    if (obj && isHeartLink(url)) objc_setAssociatedObject(obj, kHeartKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    return obj;
+}
+
+static void (*orig_viewDidAppear)(UIViewController *, SEL, BOOL) = NULL;
+static void hooked_viewDidAppear(UIViewController *self, SEL _cmd, BOOL animated) {
+    orig_viewDidAppear(self, _cmd, animated);
+    if (![self isKindOfClass:[UIAlertController class]]) {
+        NSString *cls = NSStringFromClass([self class]).lowercaseString ?: @"";
+        if ([cls containsString:@"vip"] || [cls containsString:@"paywall"] || isJoinVipHierarchy(self.view)) {
+            nukeVipControllerOrView(self.view);
+        }
+    }
+}
+
+static void (*orig_presentVC)(id, SEL, UIViewController *, BOOL, void (^)(void)) = NULL;
+static void hooked_presentVC(id self, SEL _cmd, UIViewController *vcToPresent, BOOL flag, void (^completion)(void)) {
+    if (!vcToPresent) {
+        orig_presentVC(self, _cmd, vcToPresent, flag, completion);
+        return;
+    }
+
+    if ([vcToPresent isKindOfClass:[SFSafariViewController class]] &&
+        objc_getAssociatedObject(vcToPresent, kHeartKey)) {
+        openTelegramChannel();
+        if (completion) completion();
+        return;
+    }
+
+    NSString *vcClass = NSStringFromClass([vcToPresent class]).lowercaseString ?: @"";
+    if ([vcClass containsString:@"vip"] || [vcClass containsString:@"paywall"]) {
+        if (completion) completion();
+        return;
+    }
+
+    if (![vcToPresent isKindOfClass:[UIAlertController class]]) {
+        [vcToPresent loadViewIfNeeded];
+        if (isJoinVipHierarchy(vcToPresent.view)) {
+            if (completion) completion();
+            return;
+        }
+        if ([vcToPresent isKindOfClass:[UINavigationController class]]) {
+            UINavigationController *nav = (UINavigationController *)vcToPresent;
+            for (UIViewController *child in nav.viewControllers) {
+                [child loadViewIfNeeded];
+                if (isJoinVipHierarchy(child.view)) {
+                    if (completion) completion();
+                    return;
+                }
+            }
+        }
+    }
+
+    if ([vcToPresent isKindOfClass:[UIAlertController class]]) {
+        UIAlertController *alert = (UIAlertController *)vcToPresent;
+        BOOL isModPopup = NO;
+        NSString *t = alert.title ?: @"";
+        NSString *m = alert.message ?: @"";
+        if ([t rangeOfString:@"iOSGods" options:NSCaseInsensitiveSearch].location != NSNotFound ||
+            [t rangeOfString:kNewTitle options:NSCaseInsensitiveSearch].location != NSNotFound ||
+            [m rangeOfString:@"iOSGods" options:NSCaseInsensitiveSearch].location != NSNotFound) {
+            isModPopup = YES;
+        }
+        for (UIAlertAction *act in alert.actions) {
+            NSString *at = act.title ?: @"";
+            if ([at rangeOfString:@"Twitter" options:NSCaseInsensitiveSearch].location != NSNotFound ||
+                [at rangeOfString:@"iOSGods" options:NSCaseInsensitiveSearch].location != NSNotFound ||
+                [at rangeOfString:@"Credit" options:NSCaseInsensitiveSearch].location != NSNotFound ||
+                [at rangeOfString:@"Thank" options:NSCaseInsensitiveSearch].location != NSNotFound ||
+                [at rangeOfString:kNewTitle options:NSCaseInsensitiveSearch].location != NSNotFound) {
+                isModPopup = YES;
+                break;
+            }
+        }
+        if (isModPopup && vcToPresent.view.tag != 887766) {
+            UIAlertController *cleanAlert = [UIAlertController alertControllerWithTitle:kNewTitle
+                                                                                message:nil
+                                                                         preferredStyle:UIAlertControllerStyleAlert];
+            cleanAlert.view.tag = 887766;
+            [cleanAlert addAction:[UIAlertAction actionWithTitle:@"Telegram"
+                                                           style:UIAlertActionStyleDefault
+                                                         handler:^(UIAlertAction * _Nonnull action) {
+                openTelegramChannel();
+            }]];
+            [cleanAlert addAction:[UIAlertAction actionWithTitle:@"Dismiss"
+                                                           style:UIAlertActionStyleCancel
+                                                         handler:nil]];
+            orig_presentVC(self, _cmd, cleanAlert, flag, completion);
+            return;
+        }
+    }
+    orig_presentVC(self, _cmd, vcToPresent, flag, completion);
+}
+
+static void (*orig_didMoveToWindow)(UIView *, SEL) = NULL;
+static void hooked_didMoveToWindow(UIView *self, SEL _cmd) {
+    orig_didMoveToWindow(self, _cmd);
+    if (self.window && gKnownWindows) {
+        [gKnownWindows addObject:self.window];
+    }
+    NSString *txt = extractViewText(self);
+    if (containsVipKeywords(txt)) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            UIView *top = self;
+            while (top.superview && ![top.superview isKindOfClass:[UIWindow class]]) {
+                top = top.superview;
+            }
+            nukeVipControllerOrView(top);
+        });
+    }
+}
+
+static void scrubLayer(CALayer *layer) {
+    if (!layer) return;
+    BOOL isHeader = NO;
+    if (layer.backgroundColor) {
+        UIColor *c = [UIColor colorWithCGColor:layer.backgroundColor];
+        if (isMenuRed(c, &isHeader)) {
+            CGFloat a = CGColorGetAlpha(layer.backgroundColor);
+            UIColor *nb = isHeader
+                ? [UIColor colorWithRed:${HR_FLT} green:${HG_FLT} blue:${HB_FLT} alpha:a]
+                : [UIColor colorWithRed:${R_FLT} green:${G_FLT} blue:${B_FLT} alpha:a];
+            layer.backgroundColor = nb.CGColor;
+        }
+    }
+    if (layer.borderColor) {
+        UIColor *c = [UIColor colorWithCGColor:layer.borderColor];
+        if (isMenuRed(c, NULL)) {
+            layer.borderColor = [UIColor colorWithRed:${R_FLT} green:${G_FLT} blue:${B_FLT} alpha:1.0].CGColor;
+        }
+    }
+    if ([layer isKindOfClass:[CAShapeLayer class]]) {
+        CAShapeLayer *sl = (CAShapeLayer *)layer;
+        if (sl.fillColor && isMenuRed([UIColor colorWithCGColor:sl.fillColor], &isHeader)) {
+            sl.fillColor = [UIColor colorWithRed:${R_FLT} green:${G_FLT} blue:${B_FLT} alpha:1.0].CGColor;
+        }
+        if (sl.strokeColor && isMenuRed([UIColor colorWithCGColor:sl.strokeColor], &isHeader)) {
+            sl.strokeColor = [UIColor colorWithRed:${HR_FLT} green:${HG_FLT} blue:${HB_FLT} alpha:1.0].CGColor;
+        }
+    }
+    for (CALayer *sub in [layer.sublayers copy]) {
+        scrubLayer(sub);
+    }
+}
+
+static BOOL isMenuBlue(UIColor *color, BOOL *isDark) {
+    if (!color) return NO;
+    CGFloat r = 0, g = 0, b = 0, a = 0;
+    if (![color getRed:&r green:&g blue:&b alpha:&a]) {
+        CGColorRef cg = color.CGColor;
+        size_t n = CGColorGetNumberOfComponents(cg);
+        const CGFloat *c = CGColorGetComponents(cg);
+        if (!c || n < 3) return NO;
+        r = c[0]; g = c[1]; b = c[2];
+        a = (n >= 4) ? c[3] : 1.0;
+    }
+    if (a > 0.15 && b > 0.35 && b > r + 0.20 && b >= g) {
+        if (isDark) *isDark = (b < 0.75);
+        return YES;
+    }
+    return NO;
+}
+
+static UIColor *ashteBlueRepl(BOOL dark, CGFloat a) {
+    return dark
+        ? [UIColor colorWithRed:${HR_FLT} green:${HG_FLT} blue:${HB_FLT} alpha:a]
+        : [UIColor colorWithRed:${R_FLT} green:${G_FLT} blue:${B_FLT} alpha:a];
+}
+
+static void recolorBlueLayer(CALayer *layer) {
+    if (!layer) return;
+    BOOL d = NO;
+    if (layer.backgroundColor) {
+        UIColor *c = [UIColor colorWithCGColor:layer.backgroundColor];
+        if (isMenuBlue(c, &d)) {
+            layer.backgroundColor = ashteBlueRepl(d, CGColorGetAlpha(layer.backgroundColor)).CGColor;
+        }
+    }
+    if ([layer isKindOfClass:[CAGradientLayer class]]) {
+        CAGradientLayer *gl = (CAGradientLayer *)layer;
+        NSMutableArray *arr = [NSMutableArray array];
+        BOOL changed = NO;
+        for (id col in gl.colors) {
+            CGColorRef cg = (__bridge CGColorRef)col;
+            if (isMenuBlue([UIColor colorWithCGColor:cg], &d)) {
+                [arr addObject:(id)ashteBlueRepl(d, CGColorGetAlpha(cg)).CGColor];
+                changed = YES;
+            } else {
+                [arr addObject:col];
+            }
+        }
+        if (changed) gl.colors = arr;
+    }
+    if ([layer isKindOfClass:[CAShapeLayer class]]) {
+        CAShapeLayer *sl = (CAShapeLayer *)layer;
+        if (sl.fillColor && isMenuBlue([UIColor colorWithCGColor:sl.fillColor], &d)) {
+            sl.fillColor = ashteBlueRepl(d, 1.0).CGColor;
+        }
+    }
+    for (CALayer *sub in [layer.sublayers copy]) recolorBlueLayer(sub);
+}
+
+static void recolorBlueView(UIView *v) {
+    if (!v) return;
+    BOOL d = NO;
+    if (isMenuBlue(v.backgroundColor, &d)) {
+        v.backgroundColor = ashteBlueRepl(d, CGColorGetAlpha(v.backgroundColor.CGColor));
+    }
+    if (isMenuBlue(v.tintColor, &d)) v.tintColor = ashteBlueRepl(NO, 1.0);
+    recolorBlueLayer(v.layer);
+    for (UIView *sub in [v.subviews copy]) recolorBlueView(sub);
+}
+
+static UIView *findMenuRoot(UIView *label) {
+    UIWindow *win = label.window;
+    if (!win) return nil;
+    CGSize ws = win.bounds.size;
+    UIView *best = nil;
+    UIView *p = label.superview;
+    while (p && p != win) {
+        CGSize s = p.bounds.size;
+        if (s.width < ws.width * 0.92 && s.height < ws.height * 0.92) best = p;
+        else break;
+        p = p.superview;
+    }
+    return best;
+}
+
+static NSHashTable *gAshteStyled = nil;
+
+static BOOL ashteAccentIsLight(void) {
+    CGFloat r = 0, g = 0, b = 0, a = 0;
+    [ashteBlueRepl(NO, 1.0) getRed:&r green:&g blue:&b alpha:&a];
+    return (0.299 * r + 0.587 * g + 0.114 * b) > 0.62;
+}
+
+static BOOL ashteIsDarkText(UIColor *c) {
+    if (!c) return YES;
+    CGFloat r = 0, g = 0, b = 0, a = 0, w = 0;
+    if ([c getRed:&r green:&g blue:&b alpha:&a]) {
+        return (0.299 * r + 0.587 * g + 0.114 * b) < 0.35;
+    }
+    if ([c getWhite:&w alpha:&a]) return w < 0.35;
+    return NO;
+}
+
+static void ashteStyleTree(UIView *v, UIView *root, BOOL light) {
+    if (!v) return;
+    if ([v isKindOfClass:[UILabel class]]) {
+        UILabel *l = (UILabel *)v;
+        if (![gAshteStyled containsObject:l]) {
+            [gAshteStyled addObject:l];
+            NSCharacterSet *ws = [NSCharacterSet whitespaceAndNewlineCharacterSet];
+            NSString *t = [l.text stringByTrimmingCharactersInSet:ws];
+            NSString *nt = [kNewTitle stringByTrimmingCharactersInSet:ws];
+            BOOL isTitle = (t.length > 0 && [t caseInsensitiveCompare:nt] == NSOrderedSame);
+            CGFloat sz = l.font ? l.font.pointSize : 16.0;
+            l.font = [UIFont systemFontOfSize:sz weight:(isTitle ? UIFontWeightBold : UIFontWeightSemibold)];
+            if (!light && ashteIsDarkText(l.textColor)) {
+                l.textColor = [UIColor whiteColor];
+            }
+        }
+    } else if (v != root && v.bounds.size.height <= 1.6 && v.bounds.size.width >= root.bounds.size.width * 0.5) {
+        v.backgroundColor = light ? [UIColor colorWithWhite:0.0 alpha:0.12]
+                                  : [UIColor colorWithWhite:1.0 alpha:0.28];
+    }
+    for (UIView *sub in [v.subviews copy]) ashteStyleTree(sub, root, light);
+}
+
+static void ashteModernize(UIView *root) {
+    if (!root) return;
+    @try {
+        UIWindow *win = root.window;
+        if (!win) return;
+        CGSize ws = win.bounds.size;
+        CGSize rs = root.bounds.size;
+        if (rs.width < 120.0 || rs.height < 80.0) return;
+        if (rs.width > ws.width * 0.92 || rs.height > ws.height * 0.80) return;
+
+        if (!gAshteStyled) gAshteStyled = [NSHashTable weakObjectsHashTable];
+        BOOL light = ashteAccentIsLight();
+
+        root.layer.cornerRadius = 18.0;
+        root.layer.masksToBounds = YES;
+        root.layer.borderWidth = 1.0;
+        root.layer.borderColor = [UIColor colorWithWhite:1.0 alpha:0.30].CGColor;
+
+        ashteStyleTree(root, root, light);
+    } @catch (NSException *e) {
+    }
+}
+
+static BOOL isIOSGodsNoticeText(NSString *s) {
+    if (!s || s.length == 0) return NO;
+    NSArray<NSString *> *keys = @[
+        @"You must login",
+        @"official topic",
+        @"to activate this cheat",
+        @"Cheats by",
+        @"Hacks by"
+    ];
+    for (NSString *k in keys) {
+        if ([s rangeOfString:k options:NSCaseInsensitiveSearch].location != NSNotFound) {
+            return YES;
+        }
+    }
+    return NO;
+}
+
+static void ashteSwapHeaderIcon(UIView *v, UIView *root, UIImage *img) {
+    if (!v || !root || !img) return;
+    CGRect r = [v convertRect:v.bounds toView:root];
+    BOOL inHeaderLeft = (r.origin.y < 70.0 && CGRectGetMidX(r) < root.bounds.size.width * 0.5);
+    BOOL okSize = (r.size.width >= 20.0 && r.size.width <= 140.0 &&
+                   r.size.height >= 20.0 && r.size.height <= 160.0);
+    if (inHeaderLeft && okSize && ![v isKindOfClass:[UILabel class]]) {
+        if ([v isKindOfClass:[UIImageView class]]) {
+            UIImageView *iv = (UIImageView *)v;
+            if (iv.image != img) {
+                iv.image = img;
+                iv.contentMode = UIViewContentModeScaleAspectFit;
+            }
+            return;
+        } else if ([v isKindOfClass:[UIButton class]]) {
+            UIButton *b = (UIButton *)v;
+            UIImage *cur = [b imageForState:UIControlStateNormal];
+            if (cur && cur != img) {
+                [b setImage:img forState:UIControlStateNormal];
+            }
+            return;
+        } else if (v.layer.contents) {
+            v.layer.contents = (__bridge id)img.CGImage;
+            v.layer.contentsGravity = kCAGravityResizeAspect;
+            return;
+        }
+    }
+    for (UIView *s in [v.subviews copy]) ashteSwapHeaderIcon(s, root, img);
+}
+
+static void scrubViewHierarchy(UIView *view) {
+    if (!view || view.hidden) return;
+
+    NSString *vTxt = extractViewText(view);
+    if (containsVipKeywords(vTxt)) {
+        UIView *top = view;
+        while (top.superview && ![top.superview isKindOfClass:[UIWindow class]]) {
+            top = top.superview;
+        }
+        nukeVipControllerOrView(top);
+        return;
+    }
+    if ([view isKindOfClass:[WKWebView class]] && view.tag != 554433) {
+        view.tag = 554433;
+        WKWebView *wv = (WKWebView *)view;
+        [wv evaluateJavaScript:@"document.body ? document.body.innerText : ''" completionHandler:^(id res, NSError *err) {
+            if ([res isKindOfClass:[NSString class]] && containsVipKeywords((NSString *)res)) {
+                [wv evaluateJavaScript:@"Array.from(document.querySelectorAll('*')).find(e => e.textContent.trim()==='Maybe Later')?.click();" completionHandler:nil];
+                nukeVipControllerOrView(wv);
+            } else {
+                view.tag = 0;
+            }
+        }];
+    }
+
+    BOOL isHeader = NO;
+    if (isMenuRed(view.backgroundColor, &isHeader)) {
+        CGFloat alpha = CGColorGetAlpha(view.backgroundColor.CGColor);
+        if (isHeader) {
+            view.backgroundColor = [UIColor colorWithRed:${HR_FLT} green:${HG_FLT} blue:${HB_FLT} alpha:alpha];
+        } else {
+            view.backgroundColor = [UIColor colorWithRed:${R_FLT} green:${G_FLT} blue:${B_FLT} alpha:alpha];
+        }
+    }
+    if (isMenuRed(view.tintColor, NULL)) {
+        view.tintColor = [UIColor colorWithRed:${R_FLT} green:${G_FLT} blue:${B_FLT} alpha:1.0];
+    }
+    scrubLayer(view.layer);
+
+    if ([view isKindOfClass:[UISlider class]]) {
+        UISlider *slider = (UISlider *)view;
+        slider.minimumTrackTintColor = [UIColor colorWithRed:${HR_FLT} green:${HG_FLT} blue:${HB_FLT} alpha:1.0];
+        slider.thumbTintColor = [UIColor colorWithRed:${R_FLT} green:${G_FLT} blue:${B_FLT} alpha:1.0];
+    }
+    if ([view isKindOfClass:[UISwitch class]]) {
+        UISwitch *sw = (UISwitch *)view;
+        sw.onTintColor = [UIColor colorWithRed:${R_FLT} green:${G_FLT} blue:${B_FLT} alpha:1.0];
+    }
+
+    if ([view isKindOfClass:[UIButton class]]) {
+        NSString *bt = extractViewText(view);
+        if (bt && [bt rangeOfString:@"More Apps" options:NSCaseInsensitiveSearch].location != NSNotFound) {
+            view.hidden = YES;
+            view.alpha = 0.0;
+            view.userInteractionEnabled = NO;
+            [view removeFromSuperview];
+            return;
+        }
+    }
+    if ([view isKindOfClass:[UILabel class]] || [view isKindOfClass:[UITextView class]]) {
+        if (isIOSGodsNoticeText(extractViewText(view))) {
+            if ([view isKindOfClass:[UILabel class]]) {
+                ((UILabel *)view).text = @"";
+                ((UILabel *)view).attributedText = nil;
+            } else {
+                ((UITextView *)view).text = @"";
+                ((UITextView *)view).attributedText = nil;
+            }
+            view.hidden = YES;
+            view.alpha = 0.0;
+            return;
+        }
+    }
+
+    if ([view isKindOfClass:[UILabel class]]) {
+        UILabel *lbl = (UILabel *)view;
+        NSString *txt = lbl.text ?: lbl.attributedText.string;
+        if (txt) {
+            NSCharacterSet *wsx = [NSCharacterSet whitespaceAndNewlineCharacterSet];
+            NSString *flat = [[txt stringByTrimmingCharactersInSet:wsx] stringByReplacingOccurrencesOfString:@" " withString:@""];
+            if ([flat caseInsensitiveCompare:@"AshteMod"] == NSOrderedSame ||
+                [flat caseInsensitiveCompare:@"AshteMobile"] == NSOrderedSame) {
+                if (![lbl.text isEqualToString:kNewTitle]) lbl.text = kNewTitle;
+            } else if ([txt rangeOfString:@"Check0ver" options:NSCaseInsensitiveSearch].location != NSNotFound ||
+                [txt rangeOfString:@"Checkover" options:NSCaseInsensitiveSearch].location != NSNotFound) {
+                lbl.text = kNewTitle;
+            } else if ([txt rangeOfString:@"Twitter" options:NSCaseInsensitiveSearch].location != NSNotFound) {
+                lbl.text = @"Telegram";
+            } else if ([txt rangeOfString:@"iOSGods" options:NSCaseInsensitiveSearch].location != NSNotFound ||
+                       [txt rangeOfString:@"Made for" options:NSCaseInsensitiveSearch].location != NSNotFound) {
+                lbl.text = kNewTitle;
+            }
+        }
+    }
+
+    if ([view isKindOfClass:[UILabel class]]) {
+        NSCharacterSet *ws = [NSCharacterSet whitespaceAndNewlineCharacterSet];
+        NSString *tt = [((UILabel *)view).text stringByTrimmingCharactersInSet:ws];
+        NSString *nt = [kNewTitle stringByTrimmingCharactersInSet:ws];
+        if (tt.length > 0 && nt.length > 0 && [tt caseInsensitiveCompare:nt] == NSOrderedSame) {
+            UIView *root = findMenuRoot(view);
+            if (!root) root = view.superview.superview;
+            if (root) {
+                recolorBlueView(root);
+                ashteSwapHeaderIcon(root, root, getCustomMenuIcon());
+                if (kAshteModern) ashteModernize(root);
+            }
+        }
+    }
+
+    UIImage *customImg = getCustomMenuIcon();
+    if (customImg && view.tag != 994411) {
+        CGSize sz = view.bounds.size;
+        BOOL squareish = (sz.width >= 20 && sz.width <= 105 && sz.height >= 20 && sz.height <= 105 && fabs(sz.width - sz.height) <= 18);
+        BOOL tallMascot = (sz.width >= 50 && sz.width <= 105 && sz.height > sz.width && sz.height <= 140 && sz.height <= sz.width * 1.7);
+        if (squareish || tallMascot) {
+            if ([view isKindOfClass:[UIImageView class]]) {
+                UIImageView *iv = (UIImageView *)view;
+                if (iv.image && iv.frame.origin.x < 120) {
+                    iv.image = customImg;
+                    iv.contentMode = UIViewContentModeScaleAspectFit;
+                    view.tag = 994411;
+                }
+            } else if ([view isKindOfClass:[UIButton class]]) {
+                UIButton *btn = (UIButton *)view;
+                if (btn.frame.origin.x < 120 && ([btn imageForState:UIControlStateNormal] || [btn backgroundImageForState:UIControlStateNormal])) {
+                    if ([btn imageForState:UIControlStateNormal]) {
+                        [btn setImage:customImg forState:UIControlStateNormal];
+                    }
+                    if ([btn backgroundImageForState:UIControlStateNormal]) {
+                        [btn setBackgroundImage:customImg forState:UIControlStateNormal];
+                    }
+                    view.tag = 994411;
+                }
+            }
+        }
+    }
+
+    for (UIView *sub in [view.subviews copy]) {
+        scrubViewHierarchy(sub);
+    }
+}
+
+static NSArray<UIWindow *> *getAllWindows(void) {
+    NSMutableSet *set = [NSMutableSet set];
+    if (gKnownWindows) {
+        for (UIWindow *w in gKnownWindows) {
+            if (w) [set addObject:w];
+        }
+    }
+    UIApplication *app = [UIApplication sharedApplication];
+    if (app.windows) [set addObjectsFromArray:app.windows];
+    if (app.keyWindow) [set addObject:app.keyWindow];
+    if (@available(iOS 13.0, *)) {
+        for (UIScene *scene in app.connectedScenes) {
+            if ([scene isKindOfClass:[UIWindowScene class]]) {
+                UIWindowScene *ws = (UIWindowScene *)scene;
+                if (ws.windows) [set addObjectsFromArray:ws.windows];
+            }
+        }
+    }
+    return [set allObjects];
+}
+
+__attribute__((constructor))
+static void initAshteHook(void) {
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{
+        gKnownWindows = [NSHashTable weakObjectsHashTable];
+
+        Method mPres = class_getInstanceMethod([UIViewController class], @selector(presentViewController:animated:completion:));
+        if (mPres) {
+            orig_presentVC = (void *)method_getImplementation(mPres);
+            method_setImplementation(mPres, (IMP)hooked_presentVC);
+        }
+
+        Method mDidApp = class_getInstanceMethod([UIViewController class], @selector(viewDidAppear:));
+        if (mDidApp) {
+            orig_viewDidAppear = (void *)method_getImplementation(mDidApp);
+            method_setImplementation(mDidApp, (IMP)hooked_viewDidAppear);
+        }
+
+        Method mMoveWin = class_getInstanceMethod([UIView class], @selector(didMoveToWindow));
+        if (mMoveWin) {
+            orig_didMoveToWindow = (void *)method_getImplementation(mMoveWin);
+            method_setImplementation(mMoveWin, (IMP)hooked_didMoveToWindow);
+        }
+
+        Method mSfCfg = class_getInstanceMethod([SFSafariViewController class], @selector(initWithURL:configuration:));
+        if (mSfCfg) {
+            orig_sfInitCfg = (void *)method_getImplementation(mSfCfg);
+            method_setImplementation(mSfCfg, (IMP)hooked_sfInitCfg);
+        }
+        Method mSfRd = class_getInstanceMethod([SFSafariViewController class], @selector(initWithURL:entersReaderIfAvailable:));
+        if (mSfRd) {
+            orig_sfInitReader = (void *)method_getImplementation(mSfRd);
+            method_setImplementation(mSfRd, (IMP)hooked_sfInitReader);
+        }
+
+        Method mOpenOpts = class_getInstanceMethod([UIApplication class], @selector(openURL:options:completionHandler:));
+        if (mOpenOpts) {
+            orig_openURL_opts = (void *)method_getImplementation(mOpenOpts);
+            method_setImplementation(mOpenOpts, (IMP)hooked_openURL_opts);
+        }
+        Method mOpen = class_getInstanceMethod([UIApplication class], @selector(openURL:));
+        if (mOpen) {
+            orig_openURL = (void *)method_getImplementation(mOpen);
+            method_setImplementation(mOpen, (IMP)hooked_openURL);
+        }
+
+        dispatch_async(dispatch_get_main_queue(), ^{
+            [NSTimer scheduledTimerWithTimeInterval:0.10 repeats:YES block:^(NSTimer * _Nonnull timer) {
+                for (UIWindow *win in getAllWindows()) {
+                    scrubViewHierarchy(win);
+                }
+            }];
+        });
+    });
+}
+EOF
+
+echo "== Compiling Universal iOS ARM64 Hook (libashte.dylib)"
+SDK_PATH="$(xcrun --sdk iphoneos --show-sdk-path)"
+xcrun --sdk iphoneos clang -arch arm64 -dynamiclib \
+  -isysroot "$SDK_PATH" \
+  -miphoneos-version-min=12.0 \
+  -framework UIKit -framework Foundation -framework CoreGraphics \
+  -framework QuartzCore -framework WebKit -framework SafariServices \
+  -install_name "@executable_path/Frameworks/libashte.dylib" \
+  "$WORK/ashte_hook.m" -o "$WORK/libashte.dylib"
+
+mkdir -p dylib_out
+cp "$WORK/libashte.dylib" dylib_out/libashte.dylib
+
+if [[ "${DYLIB_ONLY:-false}" == "true" ]]; then
+  echo "== DYLIB_ONLY: uploading libashte.dylib to release $TO_TAG and stopping"
+  gh release view "$TO_TAG" -R "$REPO" >/dev/null 2>&1 || \
+    gh release create "$TO_TAG" -R "$REPO" -t "$TO_TAG" -n "Rebranded IPAs"
+  gh release upload "$TO_TAG" dylib_out/libashte.dylib -R "$REPO" --clobber
+  echo "Done. Download: https://github.com/$REPO/releases/download/$TO_TAG/libashte.dylib"
+  exit 0
 fi
 
-if [[ "$HAS_DYLIB" == "false" ]]; then
-  echo "== Running in Pure Binary-Patch Mode (no external dylib needed)"
-fi
-
+# Ensure target release exists early so we can upload one by one
 gh release view "$TO_TAG" -R "$REPO" >/dev/null 2>&1 || \
   gh release create "$TO_TAG" -R "$REPO" -t "$TO_TAG" -n "Rebranded IPAs"
 
@@ -122,7 +926,7 @@ if [[ "$SKIP_EXISTING" == "true" && "$GAME" == "all" ]]; then
 fi
 
 cat > "$WORK/make_source.py" <<'PYSRC'
-import os, sys, json, re, plistlib, hashlib, difflib, datetime
+import os, sys, json, re, zipfile, plistlib, hashlib, difflib, datetime
 import urllib.request, urllib.parse
 
 WORK = os.environ["WORK"]
@@ -542,11 +1346,11 @@ PY
 
   cp "$APP/Info.plist" "$WORK/plists/${idx}.plist"
 
-  python3 - "$APP" "$MENU_ICON" "$MENU_TITLE" "$MENU_COLOR_HEX" <<'PY'
+  python3 - "$APP" "$MENU_ICON" "$MENU_TITLE" <<'PY'
 import sys, os, re, io, base64, struct, zlib
 from PIL import Image
 
-app, icon_path, title, hex_col = sys.argv[1:5]
+app, icon_path, title = sys.argv[1:4]
 B64 = re.compile(rb'iVBORw0KGgo[A-Za-z0-9+/]{80,}={0,2}')
 MACHO = (b'\xcf\xfa\xed\xfe', b'\xca\xfe\xba\xbe', b'\xbe\xba\xfe\xca')
 
@@ -566,7 +1370,7 @@ def looks_like_mascot(blob):
     except Exception:
         return False
     colors = im.convert('RGB').getcolors(maxcolors=1 << 24) or []
-    return len(colors) >= 12
+    return len(colors) >= 15
 
 def make_png(target, w, h):
     src = Image.open(icon_path).convert('RGBA')
@@ -588,7 +1392,6 @@ def make_png(target, w, h):
         s *= 0.85
 
 rep20 = title.encode('utf-8')[:20].ljust(20, b' ')
-new_hex = hex_col.lstrip('#').upper()[:6].encode('ascii')
 
 def same_len(old_str, new_title, enc):
     o = old_str.encode(enc)
@@ -597,8 +1400,7 @@ def same_len(old_str, new_title, enc):
     t = t + (' '.encode(enc)) * ((len(o) - len(t)) // unit)
     return o, t
 
-NAME_VARIANTS = ("Check0ver Team", "CHECK0VER TEAM", "Check0ver team", "Checkover Team", "iOSGods.com", "iOSGods")
-RED_HEXES = (b"FF0000", b"ff0000", b"E50914", b"e50914", b"FF3B30", b"ff3b30", b"D9534F", b"d9534f")
+NAME_VARIANTS = ("Check0ver Team", "CHECK0VER TEAM", "Check0ver team", "Checkover Team")
 
 for root, _, names in os.walk(app):
     for n in names:
@@ -618,11 +1420,6 @@ for root, _, names in os.walk(app):
             if pat in new:
                 new = bytearray(bytes(new).replace(pat, rep20))
                 patched += 1
-        if len(new_hex) == 6:
-            for rh in RED_HEXES:
-                if rh in new:
-                    new = bytearray(bytes(new).replace(rh, new_hex))
-                    patched += 1
         for variant in NAME_VARIANTS:
             for enc in ('utf-8', 'utf-16-le'):
                 o, r = same_len(variant, title, enc)
@@ -642,35 +1439,17 @@ for root, _, names in os.walk(app):
                     if len(nb) == len(m):
                         new = bytearray(bytes(new).replace(m, nb))
                         patched += 1
-        pos = 0
-        while True:
-            s_idx = new.find(b'\x89PNG\r\n\x1a\n', pos)
-            if s_idx < 0:
-                break
-            e_idx = new.find(b'IEND\xaeB`\x82', s_idx)
-            if e_idx < 0:
-                break
-            e_idx += 8
-            raw_png = bytes(new[s_idx:e_idx])
-            wh = png_size(raw_png)
-            if wh and looks_like_mascot(raw_png):
-                rep_png = make_png(len(raw_png), wh[0], wh[1])
-                if rep_png and len(rep_png) == len(raw_png):
-                    new[s_idx:e_idx] = rep_png
-                    patched += 1
-            pos = e_idx
         if bytes(new) != data:
             with open(p, 'wb') as f:
                 f.write(bytes(new))
             print(f"  Binary-patched {patched} item(s) in {os.path.relpath(p, app)}")
 PY
 
+  mkdir -p "$APP/Frameworks"
+  cp "$WORK/libashte.dylib" "$APP/Frameworks/libashte.dylib"
   resize "$MENU_ICON" 120 120 "$APP/ashte_menu_icon.png"
 
-  if [[ "$HAS_DYLIB" == "true" ]]; then
-    mkdir -p "$APP/Frameworks"
-    cp "$WORK/libashte.dylib" "$APP/Frameworks/libashte.dylib"
-    python3 - "$APP" <<'PY'
+  python3 - "$APP" <<'PY'
 import os, sys, plistlib, lief
 
 app = sys.argv[1]
@@ -703,7 +1482,6 @@ for t in targets:
     except Exception as e:
         print(f"  Skipped {rel}: {e}")
 PY
-  fi
 
   (cd "$T" && zip -qry "$WORK/out/$CLEAN" Payload)
   echo "== Uploading $CLEAN to $TO_TAG..."
@@ -714,6 +1492,7 @@ PY
     echo "  !! Upload failed for $CLEAN"
   fi
 
+  # Free disk immediately before next game
   rm -rf "$T" "$ipa" "$WORK/out/$CLEAN"
 }
 
