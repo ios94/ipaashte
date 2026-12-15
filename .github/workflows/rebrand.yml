@@ -56,8 +56,9 @@ jobs:
           git clone --depth 1 https://github.com/ProcursusTeam/ldid.git /tmp/ldid && make -C /tmp/ldid -j4 && sudo make -C /tmp/ldid install
           git clone --depth 1 https://github.com/tyilo/insert_dylib.git /tmp/insert_dylib
           SDK_INC="$(find /tmp/ios-sdks -maxdepth 3 -path "*/iPhoneOS*.sdk/usr/include" | sort -V | tail -n1)"
+          mkdir -p /tmp/macho_inc && cp -r "$SDK_INC/mach-o" /tmp/macho_inc/
           sed -i 's/#include <copyfile.h>/#define copyfile(a,b,c,d) (-1)/' /tmp/insert_dylib/insert_dylib/main.c
-          clang -I"$SDK_INC" /tmp/insert_dylib/insert_dylib/main.c -o /tmp/insert_dylib_bin && sudo mv /tmp/insert_dylib_bin /usr/local/bin/insert_dylib
+          clang -I/tmp/macho_inc /tmp/insert_dylib/insert_dylib/main.c -o /tmp/insert_dylib_bin && sudo mv /tmp/insert_dylib_bin /usr/local/bin/insert_dylib
 
       - name: Run script
         env:
