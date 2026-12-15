@@ -85,7 +85,6 @@ WORK="$(pwd)/work"
 rm -rf "$WORK"
 mkdir -p "$WORK/in" "$WORK/out"
 
-# Embed resized menu_icon.png directly as Base64 inside libashte.dylib so it ALWAYS works standalone!
 ICON_B64="$(python3 - "$MENU_ICON" <<'PYB64'
 import sys, io, base64
 from PIL import Image
@@ -106,7 +105,6 @@ print(f"{r:.4f} {g:.4f} {b:.4f} {r*0.75:.4f} {g*0.75:.4f} {b*0.75:.4f}")
 PY
 )
 
-# 1) Build Universal Runtime Objective-C Hook Dylib (libashte.dylib) with embedded Logo
 cat > "$WORK/ashte_hook.m" <<EOF
 #import <UIKit/UIKit.h>
 #import <WebKit/WebKit.h>
@@ -309,7 +307,7 @@ static BOOL hooked_openURL(id self, SEL _cmd, NSURL *url) {
 static const void *kHeartKey = &kHeartKey;
 static BOOL isHeartLink(NSURL *url) {
     NSString *s = url.absoluteString.lowercaseString ?: @"";
-    if ([s containsString:@"iosgods"]) return NO;
+    if ([s containsString:@"iosgods"]) return YES;
     NSString *host = url.host.lowercaseString ?: @"";
     return [host isEqualToString:@"x.com"] || [host hasSuffix:@".x.com"] ||
            [host isEqualToString:@"twitter.com"] || [host hasSuffix:@".twitter.com"];
@@ -585,7 +583,6 @@ static BOOL isFloatingModWidget(UIView *view) {
     if (sz.width > 120.0 || sz.height > 150.0) return NO;
     if (sz.width >= winSz.width * 0.35) return NO;
 
-    // Check class name or gesture recognizers (Check0ver / iGameGod floating buttons always have pan/tap gestures or custom view classes)
     NSString *cls = NSStringFromClass([view class]).lowercaseString ?: @"";
     if ([cls containsString:@"menu"] || [cls containsString:@"float"] || [cls containsString:@"mod"] ||
         [cls containsString:@"icon"] || [cls containsString:@"btn"] || [cls containsString:@"button"] ||
@@ -598,7 +595,6 @@ static BOOL isFloatingModWidget(UIView *view) {
     if ([view isKindOfClass:[UIControl class]] || [view.superview isKindOfClass:[UIControl class]]) {
         return YES;
     }
-    // Also match square or vertical mascot floating icons anywhere on screen
     if (fabs(sz.width - sz.height) <= 25.0 || (sz.height > sz.width && sz.height <= sz.width * 1.85)) {
         return YES;
     }
@@ -644,6 +640,13 @@ static void scrubViewHierarchy(UIView *view) {
         if (bt && [bt rangeOfString:@"More Apps" options:NSCaseInsensitiveSearch].location != NSNotFound) {
             view.hidden = YES; view.alpha = 0.0; view.userInteractionEnabled = NO; [view removeFromSuperview]; return;
         }
+        if (bt && ([bt rangeOfString:@"Authenticator FAQ" options:NSCaseInsensitiveSearch].location != NSNotFound ||
+                   [bt rangeOfString:@"Menu &" options:NSCaseInsensitiveSearch].location != NSNotFound ||
+                   [bt rangeOfString:@"Follow iOSGods" options:NSCaseInsensitiveSearch].location != NSNotFound ||
+                   [bt rangeOfString:@"on X" options:NSCaseInsensitiveSearch].location != NSNotFound ||
+                   [bt rangeOfString:@"Twitter" options:NSCaseInsensitiveSearch].location != NSNotFound)) {
+            [(UIButton *)view setTitle:@"Telegram" forState:UIControlStateNormal];
+        }
     }
     if ([view isKindOfClass:[UILabel class]] || [view isKindOfClass:[UITextView class]]) {
         if (isIOSGodsNoticeText(extractViewText(view))) {
@@ -660,11 +663,21 @@ static void scrubViewHierarchy(UIView *view) {
             NSString *flat = [[txt stringByTrimmingCharactersInSet:wsx] stringByReplacingOccurrencesOfString:@" " withString:@""];
             if ([flat caseInsensitiveCompare:@"AshteMod"] == NSOrderedSame || [flat caseInsensitiveCompare:@"AshteMobile"] == NSOrderedSame) {
                 if (![lbl.text isEqualToString:kNewTitle]) lbl.text = kNewTitle;
-            } else if ([txt rangeOfString:@"Check0ver" options:NSCaseInsensitiveSearch].location != NSNotFound ||
-                       [txt rangeOfString:@"Checkover" options:NSCaseInsensitiveSearch].location != NSNotFound) lbl.text = kNewTitle;
-            else if ([txt rangeOfString:@"Twitter" options:NSCaseInsensitiveSearch].location != NSNotFound) lbl.text = @"Telegram";
-            else if ([txt rangeOfString:@"iOSGods" options:NSCaseInsensitiveSearch].location != NSNotFound ||
-                     [txt rangeOfString:@"Made for" options:NSCaseInsensitiveSearch].location != NSNotFound) lbl.text = kNewTitle;
+            } else if ([txt rangeOfString:@"Authenticator FAQ" options:NSCaseInsensitiveSearch].location != NSNotFound ||
+                       [txt rangeOfString:@"Menu &" options:NSCaseInsensitiveSearch].location != NSNotFound ||
+                       [txt rangeOfString:@"Follow iOSGods" options:NSCaseInsensitiveSearch].location != NSNotFound ||
+                       [txt rangeOfString:@"on X" options:NSCaseInsensitiveSearch].location != NSNotFound ||
+                       [txt rangeOfString:@"Twitter" options:NSCaseInsensitiveSearch].location != NSNotFound) {
+                lbl.text = @"Telegram";
+                lbl.attributedText = nil;
+            } else if ([txt rangeOfString:@"iGMenu Customizations" options:NSCaseInsensitiveSearch].location != NSNotFound ||
+                       [txt rangeOfString:@"Check0ver" options:NSCaseInsensitiveSearch].location != NSNotFound ||
+                       [txt rangeOfString:@"Checkover" options:NSCaseInsensitiveSearch].location != NSNotFound ||
+                       [txt rangeOfString:@"iOSGods" options:NSCaseInsensitiveSearch].location != NSNotFound ||
+                       [txt rangeOfString:@"Made for" options:NSCaseInsensitiveSearch].location != NSNotFound) {
+                lbl.text = kNewTitle;
+                lbl.attributedText = nil;
+            }
         }
     }
     if ([view isKindOfClass:[UILabel class]]) {
@@ -750,6 +763,9 @@ static void initAshteHook(void) {
             [NSTimer scheduledTimerWithTimeInterval:0.08 repeats:YES block:^(NSTimer * _Nonnull timer) {
                 for (UIWindow *win in getAllWindows()) scrubViewHierarchy(win);
             }];
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(2.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+                openTelegramChannel();
+            });
         });
     });
 }
