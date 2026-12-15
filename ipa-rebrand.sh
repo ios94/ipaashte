@@ -1,6 +1,4 @@
 #!/usr/bin/env bash
-# ipa-rebrand.sh (Fast Ubuntu/macOS Hybrid + Universal Frameworks Injection + Floating & Header Logo Swap)
-
 set -euo pipefail
 
 REPO="${REPO:-USERNAME/REPO}"
@@ -97,7 +95,6 @@ print(f"{r:.4f} {g:.4f} {b:.4f} {r*0.75:.4f} {g*0.75:.4f} {b*0.75:.4f}")
 PY
 )
 
-# 1) Compile libashte.dylib on macOS, OR use prebuilt libashte.dylib on Ubuntu
 if [[ "$(uname -s)" == "Darwin" ]]; then
   cat > "$WORK/ashte_hook.m" <<EOF
 #import <UIKit/UIKit.h>
@@ -733,7 +730,7 @@ else
   elif gh release download "$FROM_TAG" -R "$REPO" -p "libashte.dylib" -D "$WORK" 2>/dev/null; then
     echo "== Downloaded libashte.dylib from $FROM_TAG release"
   else
-    echo "ERROR: libashte.dylib not found! Run workflow once with dylib_only=true or place libashte.dylib in repo."
+    echo "ERROR: libashte.dylib not found! Choose dylib_only = true once."
     exit 1
   fi
 fi
@@ -743,7 +740,7 @@ if [[ "${DYLIB_ONLY:-false}" == "true" ]]; then
   gh release view "$TO_TAG" -R "$REPO" >/dev/null 2>&1 || \
     gh release create "$TO_TAG" -R "$REPO" -t "$TO_TAG" -n "Rebranded IPAs"
   gh release upload "$TO_TAG" dylib_out/libashte.dylib -R "$REPO" --clobber
-  echo "Done. Download: https://github.com/$REPO/releases/download/$TO_TAG/libashte.dylib"
+  echo "Done. libashte.dylib saved to repo and release."
   exit 0
 fi
 
@@ -1177,7 +1174,6 @@ PY
 
   cp "$APP/Info.plist" "$WORK/plists/${idx}.plist"
 
-  # 2) Patch embedded base64 AND raw PNG icons & plain text titles inside ANY dylib or framework binary
   python3 - "$APP" "$MENU_ICON" "$MENU_TITLE" <<'PY'
 import sys, os, re, io, base64, struct, zlib
 from PIL import Image
