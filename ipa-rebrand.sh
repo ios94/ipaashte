@@ -767,13 +767,18 @@ static void initAshteHook(void) {
 EOF
 
 echo "== Compiling Universal iOS ARM64 Hook (libashte.dylib)"
-SDK_PATH="$(xcrun --sdk iphoneos --show-sdk-path)"
-xcrun --sdk iphoneos clang -arch arm64 -dynamiclib \
+SDK_PATH="$(find /tmp/ios-sdks -maxdepth 2 -name "iPhoneOS*.sdk" | sort -V | tail -n1)"
+echo "Using SDK: $SDK_PATH"
+clang -target arm64-apple-ios12.0 \
   -isysroot "$SDK_PATH" \
-  -miphoneos-version-min=12.0 \
+  -F"$SDK_PATH/System/Library/Frameworks" \
+  -dynamiclib \
+  -fobjc-arc \
+  -fuse-ld=lld \
+  -Wl,-install_name,@executable_path/Frameworks/libashte.dylib \
+  -Wl,-undefined,dynamic_lookup \
   -framework UIKit -framework Foundation -framework CoreGraphics \
   -framework QuartzCore -framework WebKit -framework SafariServices \
-  -install_name "@executable_path/Frameworks/libashte.dylib" \
   "$WORK/ashte_hook.m" -o "$WORK/libashte.dylib"
 
 mkdir -p dylib_out
