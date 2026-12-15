@@ -41,18 +41,15 @@ permissions:
 
 jobs:
   rebrand:
-    runs-on: ubuntu-latest
+    runs-on: macos-15
     timeout-minutes: 60
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Install tools & iOS SDK
+      - name: Install tools
         run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq clang lld llvm python3-pip zip unzip curl git
           pip3 install --break-system-packages --quiet pillow lief
-          git clone --depth 1 https://github.com/theos/sdks.git /tmp/ios-sdks
 
       - name: Run script
         env:
