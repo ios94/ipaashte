@@ -41,14 +41,14 @@ permissions:
 
 jobs:
   rebrand:
-    runs-on: macos-latest
+    runs-on: ${{ inputs.dylib_only == 'true' && 'macos-latest' || 'ubuntu-latest' }}
     timeout-minutes: 60
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
       - name: Install Pillow & LIEF
-        run: pip3 install --break-system-packages --quiet pillow lief
+        run: pip3 install --break-system-packages --quiet pillow lief || pip3 install --quiet pillow lief
 
       - name: Run script
         env:
@@ -78,18 +78,16 @@ jobs:
 
       - name: Commit ashte.json, img and imgg
         run: |
-          if [ ! -f ashte.json ]; then
-            echo "::warning::ashte.json was not created. Open the 'Run script' log and read the lines after '== Building ashte.json'"
-            exit 0
-          fi
           mkdir -p img imgg
           git config user.name "github-actions"
           git config user.email "github-actions@users.noreply.github.com"
-          git add ashte.json img imgg
+          [ -f ashte.json ] && git add ashte.json
+          [ -f libashte.dylib ] && git add libashte.dylib
+          git add img imgg
           if git diff --cached --quiet; then
-            echo "No changes in ashte.json / images"
+            echo "No changes to commit"
           else
-            git commit -m "Update ashte.json"
+            git commit -m "Update ashte.json & assets"
             git pull --rebase -X theirs || true
             git push
           fi
