@@ -52,8 +52,11 @@ jobs:
           rm -rf /Users/runner/Library/Developer/CoreSimulator/Volumes/* || true
           df -h
 
-      - name: Install Pillow & LIEF
-        run: pip3 install --break-system-packages --quiet pillow lief
+      - name: Install tools
+        run: |
+          pip3 install --break-system-packages --quiet pillow
+          git clone --depth 1 https://github.com/tyilo/insert_dylib.git /tmp/insert_dylib
+          clang -framework Foundation /tmp/insert_dylib/insert_dylib/main.c -o /usr/local/bin/insert_dylib
 
       - name: Run script
         env:
