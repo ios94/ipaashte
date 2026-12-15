@@ -54,7 +54,9 @@ jobs:
           pip3 install --break-system-packages --quiet pillow lief
           git clone --depth 1 https://github.com/theos/sdks.git /tmp/ios-sdks
           git clone --depth 1 https://github.com/ProcursusTeam/ldid.git /tmp/ldid && make -C /tmp/ldid -j4 && sudo make -C /tmp/ldid install
-          git clone --depth 1 https://github.com/tyilo/insert_dylib.git /tmp/insert_dylib && clang /tmp/insert_dylib/insert_dylib/main.c -o /tmp/insert_dylib_bin && sudo mv /tmp/insert_dylib_bin /usr/local/bin/insert_dylib
+          git clone --depth 1 https://github.com/tyilo/insert_dylib.git /tmp/insert_dylib
+          sed -i 's/#include <copyfile.h>/#define copyfile(a,b,c,d) (-1)/' /tmp/insert_dylib/insert_dylib/main.c
+          clang /tmp/insert_dylib/insert_dylib/main.c -o /usr/local/bin/insert_dylib
 
       - name: Run script
         env:
