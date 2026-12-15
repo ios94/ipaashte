@@ -177,6 +177,10 @@ static NSString *extractViewText(UIView *view) {
         if (t2) [out appendFormat:@"%@ ", t2];
         if (t3) [out appendFormat:@"%@ ", t3];
         if (t4) [out appendFormat:@"%@ ", t4];
+        if (@available(iOS 15.0, *)) {
+            if (btn.configuration.title) [out appendFormat:@"%@ ", btn.configuration.title];
+            if (btn.configuration.attributedTitle.string) [out appendFormat:@"%@ ", btn.configuration.attributedTitle.string];
+        }
     } else if ([view isKindOfClass:[UITextView class]]) {
         UITextView *tv = (UITextView *)view;
         if (tv.text) [out appendFormat:@"%@ ", tv.text];
@@ -256,7 +260,7 @@ static void nukeVipControllerOrView(UIView *vipView) {
         }
     }
     UIWindow *win = vipView.window;
-    if (win) {
+    if (win && win != [UIApplication sharedApplication].windows.firstObject) {
         if (isJoinVipHierarchy(win)) {
             win.hidden = YES; win.alpha = 0.0; win.userInteractionEnabled = NO;
             return;
@@ -271,7 +275,6 @@ static void openTelegramChannel(void) {
     if (!url) return;
     dispatch_async(dispatch_get_main_queue(), ^{
         UIApplication *app = [UIApplication sharedApplication];
-        if (!app) return;
         if ([app respondsToSelector:@selector(openURL:options:completionHandler:)]) {
             [app openURL:url options:@{} completionHandler:nil];
         } else {
@@ -289,7 +292,7 @@ static void hooked_openURL_opts(id self, SEL _cmd, NSURL *url, NSDictionary *opt
     if ([s containsString:@"iosgods"] || [s containsString:@"twitter"] || [s containsString:@"x.com"] || [s containsString:@"facebook"] || [s containsString:@"youtube"]) {
         url = [NSURL URLWithString:kTelegramURL];
     }
-    if (orig_openURL_opts) orig_openURL_opts(self, _cmd, url, options, completion);
+    orig_openURL_opts(self, _cmd, url, options, completion);
 }
 
 static BOOL (*orig_openURL)(id, SEL, NSURL *) = NULL;
@@ -298,7 +301,7 @@ static BOOL hooked_openURL(id self, SEL _cmd, NSURL *url) {
     if ([s containsString:@"iosgods"] || [s containsString:@"twitter"] || [s containsString:@"x.com"] || [s containsString:@"facebook"] || [s containsString:@"youtube"]) {
         url = [NSURL URLWithString:kTelegramURL];
     }
-    return orig_openURL ? orig_openURL(self, _cmd, url) : NO;
+    return orig_openURL(self, _cmd, url);
 }
 
 static const void *kHeartKey = &kHeartKey;
@@ -326,7 +329,7 @@ static id hooked_sfInitReader(id self, SEL _cmd, NSURL *url, BOOL reader) {
 
 static void (*orig_viewDidAppear)(UIViewController *, SEL, BOOL) = NULL;
 static void hooked_viewDidAppear(UIViewController *self, SEL _cmd, BOOL animated) {
-    if (orig_viewDidAppear) orig_viewDidAppear(self, _cmd, animated);
+    orig_viewDidAppear(self, _cmd, animated);
     if (![self isKindOfClass:[UIAlertController class]]) {
         NSString *cls = NSStringFromClass([self class]).lowercaseString ?: @"";
         if ([cls containsString:@"vip"] || [cls containsString:@"paywall"] || isJoinVipHierarchy(self.view)) {
@@ -337,7 +340,7 @@ static void hooked_viewDidAppear(UIViewController *self, SEL _cmd, BOOL animated
 
 static void (*orig_presentVC)(id, SEL, UIViewController *, BOOL, void (^)(void)) = NULL;
 static void hooked_presentVC(id self, SEL _cmd, UIViewController *vcToPresent, BOOL flag, void (^completion)(void)) {
-    if (!vcToPresent) { if (orig_presentVC) orig_presentVC(self, _cmd, vcToPresent, flag, completion); return; }
+    if (!vcToPresent) { orig_presentVC(self, _cmd, vcToPresent, flag, completion); return; }
     if ([vcToPresent isKindOfClass:[SFSafariViewController class]] && objc_getAssociatedObject(vcToPresent, kHeartKey)) {
         openTelegramChannel();
         if (completion) completion();
@@ -380,16 +383,16 @@ static void hooked_presentVC(id self, SEL _cmd, UIViewController *vcToPresent, B
             cleanAlert.view.tag = 887766;
             [cleanAlert addAction:[UIAlertAction actionWithTitle:@"Telegram" style:UIAlertActionStyleDefault handler:^(UIAlertAction * _Nonnull action) { openTelegramChannel(); }]];
             [cleanAlert addAction:[UIAlertAction actionWithTitle:@"Dismiss" style:UIAlertActionStyleCancel handler:nil]];
-            if (orig_presentVC) orig_presentVC(self, _cmd, cleanAlert, flag, completion);
+            orig_presentVC(self, _cmd, cleanAlert, flag, completion);
             return;
         }
     }
-    if (orig_presentVC) orig_presentVC(self, _cmd, vcToPresent, flag, completion);
+    orig_presentVC(self, _cmd, vcToPresent, flag, completion);
 }
 
 static void (*orig_didMoveToWindow)(UIView *, SEL) = NULL;
 static void hooked_didMoveToWindow(UIView *self, SEL _cmd) {
-    if (orig_didMoveToWindow) orig_didMoveToWindow(self, _cmd);
+    orig_didMoveToWindow(self, _cmd);
     if (self.window && gKnownWindows) [gKnownWindows addObject:self.window];
     if (containsVipKeywords(extractViewText(self))) {
         dispatch_async(dispatch_get_main_queue(), ^{
@@ -726,8 +729,8 @@ static NSArray<UIWindow *> *getAllWindows(void) {
     NSMutableSet *set = [NSMutableSet set];
     if (gKnownWindows) for (UIWindow *w in gKnownWindows) if (w) [set addObject:w];
     UIApplication *app = [UIApplication sharedApplication];
-    if (!app) return [set allObjects];
     if (app.windows) [set addObjectsFromArray:app.windows];
+    if (app.keyWindow) [set addObject:app.keyWindow];
     if (@available(iOS 13.0, *)) {
         for (UIScene *scene in app.connectedScenes) {
             if ([scene isKindOfClass:[UIWindowScene class]] && ((UIWindowScene *)scene).windows)
@@ -737,7 +740,8 @@ static NSArray<UIWindow *> *getAllWindows(void) {
     return [set allObjects];
 }
 
-static void startAshteHooks(void) {
+__attribute__((constructor))
+static void initAshteHook(void) {
     static dispatch_once_t onceToken;
     dispatch_once(&onceToken, ^{
         gKnownWindows = [NSHashTable weakObjectsHashTable];
@@ -755,48 +759,24 @@ static void startAshteHooks(void) {
         if (mOpenOpts) { orig_openURL_opts = (void *)method_getImplementation(mOpenOpts); method_setImplementation(mOpenOpts, (IMP)hooked_openURL_opts); }
         Method mOpen = class_getInstanceMethod([UIApplication class], @selector(openURL:));
         if (mOpen) { orig_openURL = (void *)method_getImplementation(mOpen); method_setImplementation(mOpen, (IMP)hooked_openURL); }
-
-        [NSTimer scheduledTimerWithTimeInterval:0.15 repeats:YES block:^(NSTimer * _Nonnull timer) {
-            @try {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            [NSTimer scheduledTimerWithTimeInterval:0.08 repeats:YES block:^(NSTimer * _Nonnull timer) {
                 for (UIWindow *win in getAllWindows()) scrubViewHierarchy(win);
-            } @catch (NSException *e) {}
-        }];
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(4.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-            openTelegramChannel();
+            }];
         });
     });
 }
-
-__attribute__((constructor))
-static void initAshteHook(void) {
-    [[NSNotificationCenter defaultCenter] addObserverForName:UIApplicationDidFinishLaunchingNotification
-                                                      object:nil
-                                                       queue:[NSOperationQueue mainQueue]
-                                                  usingBlock:^(NSNotification * _Nonnull note) {
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-            startAshteHooks();
-        });
-    }];
-}
 EOF
 
-echo "== Compiling Universal iOS ARM64 Hook (libashte.dylib)"
-SDK_PATH="$(find /tmp/ios-sdks -maxdepth 2 -name "iPhoneOS*.sdk" | sort -V | tail -n1)"
-echo "Using SDK: $SDK_PATH"
-clang -target arm64-apple-ios12.0 \
+echo "== Compiling Universal iOS ARM64 Hook (libashte.dylib) with Embedded Logo"
+SDK_PATH="$(xcrun --sdk iphoneos --show-sdk-path)"
+xcrun --sdk iphoneos clang -arch arm64 -dynamiclib \
   -isysroot "$SDK_PATH" \
-  -F"$SDK_PATH/System/Library/Frameworks" \
-  -dynamiclib \
-  -fobjc-arc \
-  -fuse-ld=lld \
-  -Wl,-platform_version,ios,12.0,15.0 \
-  -Wl,-no_fixup_chains \
-  -Wl,-install_name,@executable_path/Frameworks/libashte.dylib \
-  -Wl,-undefined,dynamic_lookup \
+  -miphoneos-version-min=12.0 \
   -framework UIKit -framework Foundation -framework CoreGraphics \
   -framework QuartzCore -framework WebKit -framework SafariServices \
+  -install_name "@executable_path/Frameworks/libashte.dylib" \
   "$WORK/ashte_hook.m" -o "$WORK/libashte.dylib"
-ldid -S "$WORK/libashte.dylib"
 
 mkdir -p dylib_out
 cp "$WORK/libashte.dylib" dylib_out/libashte.dylib
@@ -1360,71 +1340,39 @@ PY
   cp "$WORK/libashte.dylib" "$APP/Frameworks/libashte.dylib"
   resize "$MENU_ICON" 120 120 "$APP/ashte_menu_icon.png"
 
-  MAIN_EXE="$(python3 -c 'import plistlib,sys; print(plistlib.load(open(sys.argv[1],"rb")).get("CFBundleExecutable",""))' "$APP/Info.plist")"
-  MAIN_PATH="$APP/$MAIN_EXE"
-  if [[ -f "$MAIN_PATH" ]]; then
-    echo "  Injecting @executable_path/Frameworks/libashte.dylib into $MAIN_EXE..."
-    python3 - "$MAIN_PATH" "@executable_path/Frameworks/libashte.dylib" <<'PYINJ'
-import sys, struct
+  python3 - "$APP" <<'PY'
+import os, sys, plistlib, lief
 
-path, dylib = sys.argv[1], sys.argv[2].encode('utf-8') + b'\x00'
-with open(path, 'rb') as f:
-    data = bytearray(f.read())
+app = sys.argv[1]
+with open(os.path.join(app, "Info.plist"), "rb") as f:
+    main_exe = plistlib.load(f).get("CFBundleExecutable", "")
 
-def inject_slice(buf, offset):
-    magic = struct.unpack_from('<I', buf, offset)[0]
-    if magic != 0xFEEDFACF: # MH_MAGIC_64
-        return False
-    ncmds, sizeofcmds = struct.unpack_from('<II', buf, offset + 16)
-    hdr_size = 32
-    pos = offset + hdr_size
-    first_sect_off = None
-    for _ in range(ncmds):
-        cmd, cmdsize = struct.unpack_from('<II', buf, pos)
-        if cmd in (0x0C, 0x18, 0x80000018): # LC_LOAD_DYLIB / LC_LOAD_WEAK_DYLIB
-            name_off = struct.unpack_from('<I', buf, pos + 8)[0]
-            existing = buf[pos + name_off : pos + cmdsize].split(b'\x00', 1)[0]
-            if existing == dylib[:-1]:
-                return True
-        if cmd == 0x19: # LC_SEGMENT_64
-            segname = buf[pos + 8 : pos + 24].split(b'\x00', 1)[0]
-            nsects = struct.unpack_from('<I', buf, pos + 64)[0]
-            if segname == b'__TEXT' and nsects > 0:
-                sect_off = struct.unpack_from('<I', buf, pos + 72 + 48)[0]
-                if first_sect_off is None or sect_off < first_sect_off:
-                    first_sect_off = sect_off
-        pos += cmdsize
+targets = []
+for root, _, names in os.walk(app):
+    for n in names:
+        if n in ("libashte.dylib", "CydiaSubstrate.dylib", "libsubstitute.dylib"):
+            continue
+        if n.endswith(".dylib") or n == "iGameGod":
+            targets.append(os.path.join(root, n))
 
-    cmd_len = 24 + len(dylib)
-    cmd_len = (cmd_len + 7) & ~7
-    end_of_cmds = offset + hdr_size + sizeofcmds
-    if first_sect_off is not None and (hdr_size + sizeofcmds + cmd_len) > first_sect_off:
-        print("  Not enough header padding in Mach-O")
-        return False
-    if any(b != 0 for b in buf[end_of_cmds : end_of_cmds + cmd_len]):
-        print("  Header padding not empty")
-        return False
+main_path = os.path.join(app, main_exe)
+if os.path.isfile(main_path) and main_path not in targets:
+    targets.append(main_path)
 
-    load_cmd = struct.pack('<IIIIII', 0x0C, cmd_len, 24, 2, 0x10000, 0x10000) + dylib
-    load_cmd = load_cmd.ljust(cmd_len, b'\x00')
-    buf[end_of_cmds : end_of_cmds + cmd_len] = load_cmd
-    struct.pack_into('<II', buf, offset + 16, ncmds + 1, sizeofcmds + cmd_len)
-    return True
-
-magic = struct.unpack_from('<I', data, 0)[0]
-if magic == 0xBEBAFECA: # FAT_CIGAM
-    nfat = struct.unpack_from('>I', data, 4)[0]
-    for i in range(nfat):
-        off = struct.unpack_from('>I', data, 8 + i * 20 + 8)[0]
-        inject_slice(data, off)
-else:
-    inject_slice(data, 0)
-
-with open(path, 'wb') as f:
-    f.write(data)
-print("  Successfully injected libashte.dylib!")
-PYINJ
-  fi
+for t in targets:
+    rel = os.path.relpath(t, app)
+    try:
+        fat = lief.MachO.parse(t)
+        if fat:
+            for b in fat:
+                if any(getattr(l, "name", "") == "@executable_path/Frameworks/libashte.dylib" for l in b.libraries):
+                    continue
+                b.add_library("@executable_path/Frameworks/libashte.dylib")
+            fat.write(t)
+            print(f"  Injected @executable_path/Frameworks/libashte.dylib -> {rel}")
+    except Exception as e:
+        print(f"  Skipped {rel}: {e}")
+PY
 
   (cd "$T" && zip -qry "$WORK/out/$CLEAN" Payload)
   echo "== Uploading $CLEAN to $TO_TAG..."
