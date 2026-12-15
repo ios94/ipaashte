@@ -23,6 +23,10 @@ on:
         description: "Modern rounded menu look (true/false)"
         required: true
         default: "true"
+      dylib_only:
+        description: "true = only build libashte.dylib and upload it (no IPAs processed)"
+        required: false
+        default: "false"
       ipa_link:
         description: "Optional: ANY direct link of ONE IPA (GitHub, Dropbox, Google Drive, any site). Empty = all IPAs from from_tag"
         required: false
@@ -57,10 +61,19 @@ jobs:
           MENU_TITLE: ${{ inputs.menu_title }}
           MENU_COLOR_HEX: ${{ inputs.menu_color_hex }}
           MENU_MODERN: ${{ inputs.menu_modern }}
+          DYLIB_ONLY: ${{ inputs.dylib_only }}
           IPA_LINK: ${{ inputs.ipa_link }}
           PAGE_LINK: ${{ inputs.page_link }}
         run: |
           bash ./ipa-rebrand.sh
+
+      - name: Upload libashte.dylib as artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: libashte-dylib
+          path: dylib_out/libashte.dylib
+          if-no-files-found: ignore
 
       - name: Commit ashte.json, img and imgg
         run: |
