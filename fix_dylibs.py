@@ -1,5 +1,5 @@
-import lief
 import os
+import subprocess
 
 dylibs = [
     "libsubstrate.dylib",
@@ -13,20 +13,17 @@ for dylib_name in dylibs:
         print(f"Skipping {dylib_name} (not found)")
         continue
 
-    fat = lief.MachO.parse(dylib_name)
-    if not fat:
-        print(f"Error parsing: {dylib_name}")
-        continue
+    new_id = f"@executable_path/Frameworks/{dylib_name}"
+    subprocess.run(["install_name_tool", "-id", new_id, dylib_name], check=False)
 
-    for binary in fat:
-        if binary.has_dylib_command:
-            binary.dylib_command.name = f"@executable_path/Frameworks/{dylib_name}"
-        
-        # چاککردنی ڕێڕەوی ناو IGashtemobile.dylib
-        if dylib_name == "IGashtemobile.dylib":
-            for lib in binary.libraries:
-                if "libsubstrate" in lib.name or "CydiaSubstrate" in lib.name:
-                    lib.name = "@executable_path/Frameworks/libsubstrate.dylib"
+    if dylib_name == "IGashtemobile.dylib":
+        out = subprocess.check_output(["otool", "-L", dylib_name]).decode("utf-8", errors="ignore")
+        for line in out.splitlines()[1:]:
+            dep = line.strip().split(" ")[0]
+            if "substrate" in dep.lower():
+                subprocess.run(
+                    ["install_name_tool", "-change", dep, "@executable_path/Frameworks/libsubstrate.dylib", dylib_name],
+                    check=False
+                )
 
-    fat.write(dylib_name)
-    print(f"Successfully patched: {dylib_name}")
+    print(f"Patched: {dylib_name}")
