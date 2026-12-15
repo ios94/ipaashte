@@ -41,16 +41,11 @@ permissions:
 
 jobs:
   rebrand:
-    runs-on: macos-14
+    runs-on: macos-latest
     timeout-minutes: 60
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
-
-      - name: Free up disk space
-        run: |
-          rm -rf /Users/runner/Library/Developer/CoreSimulator/Volumes/* || true
-          df -h
 
       - name: Install Pillow & LIEF
         run: pip3 install --break-system-packages --quiet pillow lief
