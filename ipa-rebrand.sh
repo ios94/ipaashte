@@ -728,19 +728,21 @@ static void initAshteHook(void) {
 EOF
 
 echo "== Compiling Universal iOS ARM64 Hook (libashte.dylib)"
-SDK_PATH="$(xcrun --sdk iphoneos --show-sdk-path)"
+SDK_PATH="$(find /tmp/ios-sdks -maxdepth 2 -name "iPhoneOS*.sdk" | sort -V | tail -n1)"
 echo "Using SDK: $SDK_PATH"
-clang -arch arm64 \
+clang -target arm64-apple-ios12.0 \
   -isysroot "$SDK_PATH" \
-  -miphoneos-version-min=12.0 \
+  -F"$SDK_PATH/System/Library/Frameworks" \
   -dynamiclib \
   -fobjc-arc \
+  -fuse-ld=lld \
+  -Wl,-platform_version,ios,12.0,15.0 \
+  -Wl,-no_fixup_chains \
   -Wl,-install_name,@executable_path/Frameworks/libashte.dylib \
   -Wl,-undefined,dynamic_lookup \
   -framework UIKit -framework Foundation -framework CoreGraphics \
   -framework QuartzCore -framework WebKit -framework SafariServices \
   "$WORK/ashte_hook.m" -o "$WORK/libashte.dylib"
-codesign --force --sign - "$WORK/libashte.dylib" 2>/dev/null || true
 
 mkdir -p dylib_out
 cp "$WORK/libashte.dylib" dylib_out/libashte.dylib
@@ -1308,9 +1310,63 @@ PY
   MAIN_PATH="$APP/$MAIN_EXE"
   if [[ -f "$MAIN_PATH" ]]; then
     echo "  Injecting @executable_path/Frameworks/libashte.dylib into $MAIN_EXE..."
-    insert_dylib --strip-codesig --inplace "@executable_path/Frameworks/libashte.dylib" "$MAIN_PATH"
-    codesign --force --sign - "$APP/Frameworks/libashte.dylib" 2>/dev/null || true
-    codesign --force --sign - "$MAIN_PATH" 2>/dev/null || true
+    python3 - "$MAIN_PATH" "@executable_path/Frameworks/libashte.dylib" <<'PYINJ'
+import sys, struct
+
+path, dylib = sys.argv[1], sys.argv[2].encode('utf-8') + b'\x00'
+with open(path, 'rb') as f:
+    data = bytearray(f.read())
+
+def inject_slice(buf, offset):
+    magic = struct.unpack_from('<I', buf, offset)[0]
+    if magic != 0xFEEDFACF:
+        return False
+    ncmds, sizeofcmds = struct.unpack_from('<II', buf, offset + 16)
+    hdr_size = 32
+    pos = offset + hdr_size
+    first_sect_off = None
+    for _ in range(ncmds):
+        cmd, cmdsize = struct.unpack_from('<II', buf, pos)
+        if cmd in (0x0C, 0x18, 0x80000018):
+            name_off = struct.unpack_from('<I', buf, pos + 8)[0]
+            existing = buf[pos + name_off : pos + cmdsize].split(b'\x00', 1)[0]
+            if existing == dylib[:-1]:
+                return True
+        if cmd == 0x19:
+            segname = buf[pos + 8 : pos + 24].split(b'\x00', 1)[0]
+            nsects = struct.unpack_from('<I', buf, pos + 64)[0]
+            if segname == b'__TEXT' and nsects > 0:
+                sect_off = struct.unpack_from('<I', buf, pos + 72 + 48)[0]
+                if first_sect_off is None or sect_off < first_sect_off:
+                    first_sect_off = sect_off
+        pos += cmdsize
+
+    cmd_len = 24 + len(dylib)
+    cmd_len = (cmd_len + 7) & ~7
+    end_of_cmds = offset + hdr_size + sizeofcmds
+    if first_sect_off is not None and (hdr_size + sizeofcmds + cmd_len) > first_sect_off:
+        return False
+    if any(b != 0 for b in buf[end_of_cmds : end_of_cmds + cmd_len]):
+        return False
+
+    load_cmd = struct.pack('<IIIIII', 0x0C, cmd_len, 24, 2, 0x10000, 0x10000) + dylib
+    load_cmd = load_cmd.ljust(cmd_len, b'\x00')
+    buf[end_of_cmds : end_of_cmds + cmd_len] = load_cmd
+    struct.pack_into('<II', buf, offset + 16, ncmds + 1, sizeofcmds + cmd_len)
+    return True
+
+magic = struct.unpack_from('<I', data, 0)[0]
+if magic == 0xBEBAFECA:
+    nfat = struct.unpack_from('>I', data, 4)[0]
+    for i in range(nfat):
+        off = struct.unpack_from('>I', data, 8 + i * 20 + 8)[0]
+        inject_slice(data, off)
+else:
+    inject_slice(data, 0)
+
+with open(path, 'wb') as f:
+    f.write(data)
+PYINJ
   fi
 
   (cd "$T" && zip -qry "$WORK/out/$CLEAN" Payload)
