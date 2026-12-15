@@ -3,7 +3,7 @@ import os
 
 dylibs = [
     "libsubstrate.dylib",
-    "Julb.dylib",
+    "IGashtemobile.dylib",
     "IGCheck0ver.dylib",
     "AlertAshte.dylib"
 ]
@@ -13,16 +13,21 @@ for dylib_name in dylibs:
         print(f"ئاگاداری: فایلی {dylib_name} نەدۆزرایەوە!")
         continue
 
-    binary = lief.parse(dylib_name)
-    
-    # گۆڕینی ناونیشانی سەرەکی هەر فایلێک بۆ فۆڵدەری Frameworks
-    binary.dylib_command.name = f"@executable_path/Frameworks/{dylib_name}"
-    
-    # ئەگەر فایلەکە Julb.dylib بوو، ڕێڕەوی libsubstrateـەکەی ناوی چاک دەکەین
-    if dylib_name == "Julb.dylib":
-        for lib in binary.libraries:
-            if "libsubstrate.dylib" in lib.name:
-                lib.name = "@executable_path/Frameworks/libsubstrate.dylib"
-                
-    binary.write(dylib_name)
+    fat = lief.MachO.parse(dylib_name)
+    if not fat:
+        print(f"هەڵە لە خوێندنەوەی: {dylib_name}")
+        continue
+
+    for binary in fat:
+        # گۆڕینی ناونیشانی سەرەکی هەر فایلێک بۆ فۆڵدەری Frameworks
+        if binary.has_dylib_command:
+            binary.dylib_command.name = f"@executable_path/Frameworks/{dylib_name}"
+        
+        # چاککردنی ڕێڕەوی libsubstrate لەناو IGashtemobile.dylib
+        if dylib_name == "IGashtemobile.dylib":
+            for lib in binary.libraries:
+                if "libsubstrate.dylib" in lib.name or "CydiaSubstrate" in lib.name:
+                    lib.name = "@executable_path/Frameworks/libsubstrate.dylib"
+
+    fat.write(dylib_name)
     print(f"چاککرا: {dylib_name}")
