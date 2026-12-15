@@ -20,19 +20,25 @@ on:
         required: true
         default: "1E64E8"
       menu_modern:
-        description: "Modern rounded menu look (true/false)"
-        required: true
+        description: "Modern rounded menu look"
+        type: choice
+        options:
+          - "true"
+          - "false"
         default: "true"
       dylib_only:
-        description: "true = only build libashte.dylib and upload it (no IPAs processed)"
-        required: false
+        description: "First time choose true (builds dylib), after that always false"
+        type: choice
+        options:
+          - "false"
+          - "true"
         default: "false"
       ipa_link:
-        description: "Optional: ANY direct link of ONE IPA (GitHub, Dropbox, Google Drive, any site). Empty = all IPAs from from_tag"
+        description: "Optional: direct link of ONE IPA (Empty = all IPAs from from_tag)"
         required: false
         default: ""
       page_link:
-        description: "Optional: app page link (icon + screenshots source, or an App Store link). Used only together with ipa_link"
+        description: "Optional: App Store or app page link"
         required: false
         default: ""
 
