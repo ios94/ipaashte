@@ -38,7 +38,7 @@ jobs:
 
       - name: Patch Dylibs with Python LIEF
         run: |
-          pip3 install lief pillow
+          pip3 install --break-system-packages lief pillow
           python3 fix_dylibs.py
 
       - name: Install insert_dylib
@@ -57,7 +57,6 @@ jobs:
           mkdir -p "$APP_PATH/Frameworks"
           EXEC_NAME=$(defaults read "$(pwd)/$APP_PATH/Info.plist" CFBundleExecutable)
 
-          # ١. زیادکردنی هەموو فایلە Dylibـەکان بە ناوی نوێوە (IGashtemobile.dylib)
           for dylib in libsubstrate.dylib IGashtemobile.dylib IGCheck0ver.dylib AlertAshte.dylib; do
             if [ -f "$dylib" ]; then
               cp "$dylib" "$APP_PATH/Frameworks/"
@@ -65,7 +64,6 @@ jobs:
             fi
           done
 
-          # ٢. زیادکردنی لۆگۆی پۆپ-ئەپ و ئایکۆنی مێنوو
           if [ -f "ashte_logo.png" ]; then
             cp ashte_logo.png "$APP_PATH/"
           fi
@@ -75,7 +73,6 @@ jobs:
             cp ashte_logo.png "$APP_PATH/ashte_menu_icon.png"
           fi
 
-          # ٣. گۆڕینی ناو و لۆگۆی ناو IGashtemobile.dylib بۆ AshteMobile
           python3 - "$APP_PATH" "${{ github.event.inputs.menu_title }}" <<'PY'
           import sys, os
           app, title = sys.argv[1], sys.argv[2]
@@ -94,7 +91,6 @@ jobs:
                               f.write(new)
           PY
 
-          # لابردنی واژۆی کۆن بۆ ئامادەکردن بۆ Sign
           rm -rf "$APP_PATH/_CodeSignature"
 
           cd extracted
