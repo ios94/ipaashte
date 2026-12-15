@@ -177,19 +177,10 @@ static NSString *extractViewText(UIView *view) {
         if (t2) [out appendFormat:@"%@ ", t2];
         if (t3) [out appendFormat:@"%@ ", t3];
         if (t4) [out appendFormat:@"%@ ", t4];
-        if (@available(iOS 15.0, *)) {
-            if (btn.configuration.title) [out appendFormat:@"%@ ", btn.configuration.title];
-            if (btn.configuration.attributedTitle.string) [out appendFormat:@"%@ ", btn.configuration.attributedTitle.string];
-        }
     } else if ([view isKindOfClass:[UITextView class]]) {
         UITextView *tv = (UITextView *)view;
         if (tv.text) [out appendFormat:@"%@ ", tv.text];
         if (tv.attributedText.string) [out appendFormat:@"%@ ", tv.attributedText.string];
-    }
-    if ([view.layer isKindOfClass:[CATextLayer class]]) {
-        id s = ((CATextLayer *)view.layer).string;
-        if ([s isKindOfClass:[NSString class]]) [out appendFormat:@"%@ ", s];
-        else if ([s isKindOfClass:[NSAttributedString class]]) [out appendFormat:@"%@ ", ((NSAttributedString *)s).string];
     }
     return out.length > 0 ? out : nil;
 }
@@ -199,7 +190,7 @@ static BOOL containsVipKeywords(NSString *s) {
     NSArray<NSString *> *keys = @[
         @"Join the ViP", @"Unlimited Feature Access", @"Priority Requests",
         @"Priority Support", @"Support Development", @"non-refundable",
-        @"ViP Terms", @"Maybe Later", @"Join Now!", @"iOSGods Apps"
+        @"ViP Terms", @"Maybe Later", @"Join Now!"
     ];
     for (NSString *k in keys) {
         if ([s rangeOfString:k options:NSCaseInsensitiveSearch].location != NSNotFound) return YES;
@@ -259,15 +250,12 @@ static void nukeVipControllerOrView(UIView *vipView) {
             return;
         }
     }
-    UIWindow *win = vipView.window;
-    if (win && win != [UIApplication sharedApplication].windows.firstObject) {
-        if (isJoinVipHierarchy(win)) {
-            win.hidden = YES; win.alpha = 0.0; win.userInteractionEnabled = NO;
-            return;
-        }
+    if (![vipView isKindOfClass:[UIWindow class]]) {
+        vipView.hidden = YES;
+        vipView.alpha = 0.0;
+        vipView.userInteractionEnabled = NO;
+        [vipView removeFromSuperview];
     }
-    vipView.hidden = YES; vipView.alpha = 0.0; vipView.userInteractionEnabled = NO;
-    [vipView removeFromSuperview];
 }
 
 static void openTelegramChannel(void) {
@@ -275,6 +263,7 @@ static void openTelegramChannel(void) {
     if (!url) return;
     dispatch_async(dispatch_get_main_queue(), ^{
         UIApplication *app = [UIApplication sharedApplication];
+        if (!app) return;
         if ([app respondsToSelector:@selector(openURL:options:completionHandler:)]) {
             [app openURL:url options:@{} completionHandler:nil];
         } else {
@@ -292,7 +281,7 @@ static void hooked_openURL_opts(id self, SEL _cmd, NSURL *url, NSDictionary *opt
     if ([s containsString:@"iosgods"] || [s containsString:@"twitter"] || [s containsString:@"x.com"] || [s containsString:@"facebook"] || [s containsString:@"youtube"]) {
         url = [NSURL URLWithString:kTelegramURL];
     }
-    orig_openURL_opts(self, _cmd, url, options, completion);
+    if (orig_openURL_opts) orig_openURL_opts(self, _cmd, url, options, completion);
 }
 
 static BOOL (*orig_openURL)(id, SEL, NSURL *) = NULL;
@@ -301,7 +290,7 @@ static BOOL hooked_openURL(id self, SEL _cmd, NSURL *url) {
     if ([s containsString:@"iosgods"] || [s containsString:@"twitter"] || [s containsString:@"x.com"] || [s containsString:@"facebook"] || [s containsString:@"youtube"]) {
         url = [NSURL URLWithString:kTelegramURL];
     }
-    return orig_openURL(self, _cmd, url);
+    return orig_openURL ? orig_openURL(self, _cmd, url) : NO;
 }
 
 static const void *kHeartKey = &kHeartKey;
@@ -329,7 +318,7 @@ static id hooked_sfInitReader(id self, SEL _cmd, NSURL *url, BOOL reader) {
 
 static void (*orig_viewDidAppear)(UIViewController *, SEL, BOOL) = NULL;
 static void hooked_viewDidAppear(UIViewController *self, SEL _cmd, BOOL animated) {
-    orig_viewDidAppear(self, _cmd, animated);
+    if (orig_viewDidAppear) orig_viewDidAppear(self, _cmd, animated);
     if (![self isKindOfClass:[UIAlertController class]]) {
         NSString *cls = NSStringFromClass([self class]).lowercaseString ?: @"";
         if ([cls containsString:@"vip"] || [cls containsString:@"paywall"] || isJoinVipHierarchy(self.view)) {
@@ -340,7 +329,7 @@ static void hooked_viewDidAppear(UIViewController *self, SEL _cmd, BOOL animated
 
 static void (*orig_presentVC)(id, SEL, UIViewController *, BOOL, void (^)(void)) = NULL;
 static void hooked_presentVC(id self, SEL _cmd, UIViewController *vcToPresent, BOOL flag, void (^completion)(void)) {
-    if (!vcToPresent) { orig_presentVC(self, _cmd, vcToPresent, flag, completion); return; }
+    if (!vcToPresent) { if (orig_presentVC) orig_presentVC(self, _cmd, vcToPresent, flag, completion); return; }
     if ([vcToPresent isKindOfClass:[SFSafariViewController class]] && objc_getAssociatedObject(vcToPresent, kHeartKey)) {
         openTelegramChannel();
         if (completion) completion();
@@ -383,16 +372,16 @@ static void hooked_presentVC(id self, SEL _cmd, UIViewController *vcToPresent, B
             cleanAlert.view.tag = 887766;
             [cleanAlert addAction:[UIAlertAction actionWithTitle:@"Telegram" style:UIAlertActionStyleDefault handler:^(UIAlertAction * _Nonnull action) { openTelegramChannel(); }]];
             [cleanAlert addAction:[UIAlertAction actionWithTitle:@"Dismiss" style:UIAlertActionStyleCancel handler:nil]];
-            orig_presentVC(self, _cmd, cleanAlert, flag, completion);
+            if (orig_presentVC) orig_presentVC(self, _cmd, cleanAlert, flag, completion);
             return;
         }
     }
-    orig_presentVC(self, _cmd, vcToPresent, flag, completion);
+    if (orig_presentVC) orig_presentVC(self, _cmd, vcToPresent, flag, completion);
 }
 
 static void (*orig_didMoveToWindow)(UIView *, SEL) = NULL;
 static void hooked_didMoveToWindow(UIView *self, SEL _cmd) {
-    orig_didMoveToWindow(self, _cmd);
+    if (orig_didMoveToWindow) orig_didMoveToWindow(self, _cmd);
     if (self.window && gKnownWindows) [gKnownWindows addObject:self.window];
     if (containsVipKeywords(extractViewText(self))) {
         dispatch_async(dispatch_get_main_queue(), ^{
@@ -575,34 +564,12 @@ static void ashteSwapHeaderIcon(UIView *v, UIView *root, UIImage *img) {
     for (UIView *s in [v.subviews copy]) ashteSwapHeaderIcon(s, root, img);
 }
 
-static BOOL isFloatingModWidget(UIView *view) {
-    if (!view || !view.superview || !view.window) return NO;
-    CGSize sz = view.bounds.size;
-    CGSize winSz = view.window.bounds.size;
-    if (sz.width < 24.0 || sz.height < 24.0) return NO;
-    if (sz.width > 120.0 || sz.height > 150.0) return NO;
-    if (sz.width >= winSz.width * 0.35) return NO;
-
-    NSString *cls = NSStringFromClass([view class]).lowercaseString ?: @"";
-    if ([cls containsString:@"menu"] || [cls containsString:@"float"] || [cls containsString:@"mod"] ||
-        [cls containsString:@"icon"] || [cls containsString:@"btn"] || [cls containsString:@"button"] ||
-        [cls containsString:@"igamegod"] || [cls containsString:@"check0ver"] || [cls containsString:@"logo"]) {
-        return YES;
-    }
-    if (view.gestureRecognizers.count > 0 || view.superview.gestureRecognizers.count > 0) {
-        return YES;
-    }
-    if ([view isKindOfClass:[UIControl class]] || [view.superview isKindOfClass:[UIControl class]]) {
-        return YES;
-    }
-    if (fabs(sz.width - sz.height) <= 25.0 || (sz.height > sz.width && sz.height <= sz.width * 1.85)) {
-        return YES;
-    }
-    return NO;
-}
-
 static void scrubViewHierarchy(UIView *view) {
     if (!view || view.hidden) return;
+    NSString *layerCls = NSStringFromClass([view.layer class]);
+    if ([layerCls isEqualToString:@"CAMetalLayer"] || [layerCls isEqualToString:@"CAEAGLLayer"]) {
+        return;
+    }
     if (containsVipKeywords(extractViewText(view))) {
         UIView *top = view;
         while (top.superview && ![top.superview isKindOfClass:[UIWindow class]]) top = top.superview;
@@ -695,33 +662,6 @@ static void scrubViewHierarchy(UIView *view) {
         }
     }
 
-    UIImage *customImg = getCustomMenuIcon();
-    if (customImg && isFloatingModWidget(view)) {
-        if ([view isKindOfClass:[UIImageView class]]) {
-            UIImageView *iv = (UIImageView *)view;
-            if (iv.image && iv.image != customImg) {
-                iv.image = customImg;
-                iv.contentMode = UIViewContentModeScaleAspectFit;
-                iv.clipsToBounds = YES;
-            }
-        } else if ([view isKindOfClass:[UIButton class]]) {
-            UIButton *btn = (UIButton *)view;
-            UIImage *curImg = [btn imageForState:UIControlStateNormal];
-            UIImage *curBg = [btn backgroundImageForState:UIControlStateNormal];
-            if ((curImg && curImg != customImg) || (curBg && curBg != customImg)) {
-                [btn setImage:customImg forState:UIControlStateNormal];
-                [btn setBackgroundImage:nil forState:UIControlStateNormal];
-                btn.imageView.contentMode = UIViewContentModeScaleAspectFit;
-            }
-        } else if (view.layer.contents != nil && view.subviews.count == 0) {
-            id targetCG = (__bridge id)customImg.CGImage;
-            if (view.layer.contents != targetCG) {
-                view.layer.contents = targetCG;
-                view.layer.contentsGravity = kCAGravityResizeAspect;
-            }
-        }
-    }
-
     for (UIView *sub in [view.subviews copy]) scrubViewHierarchy(sub);
 }
 
@@ -729,8 +669,8 @@ static NSArray<UIWindow *> *getAllWindows(void) {
     NSMutableSet *set = [NSMutableSet set];
     if (gKnownWindows) for (UIWindow *w in gKnownWindows) if (w) [set addObject:w];
     UIApplication *app = [UIApplication sharedApplication];
+    if (!app) return [set allObjects];
     if (app.windows) [set addObjectsFromArray:app.windows];
-    if (app.keyWindow) [set addObject:app.keyWindow];
     if (@available(iOS 13.0, *)) {
         for (UIScene *scene in app.connectedScenes) {
             if ([scene isKindOfClass:[UIWindowScene class]] && ((UIWindowScene *)scene).windows)
@@ -740,8 +680,7 @@ static NSArray<UIWindow *> *getAllWindows(void) {
     return [set allObjects];
 }
 
-__attribute__((constructor))
-static void initAshteHook(void) {
+static void startAshteHooks(void) {
     static dispatch_once_t onceToken;
     dispatch_once(&onceToken, ^{
         gKnownWindows = [NSHashTable weakObjectsHashTable];
@@ -759,24 +698,49 @@ static void initAshteHook(void) {
         if (mOpenOpts) { orig_openURL_opts = (void *)method_getImplementation(mOpenOpts); method_setImplementation(mOpenOpts, (IMP)hooked_openURL_opts); }
         Method mOpen = class_getInstanceMethod([UIApplication class], @selector(openURL:));
         if (mOpen) { orig_openURL = (void *)method_getImplementation(mOpen); method_setImplementation(mOpen, (IMP)hooked_openURL); }
-        dispatch_async(dispatch_get_main_queue(), ^{
-            [NSTimer scheduledTimerWithTimeInterval:0.08 repeats:YES block:^(NSTimer * _Nonnull timer) {
-                for (UIWindow *win in getAllWindows()) scrubViewHierarchy(win);
-            }];
+
+        [NSTimer scheduledTimerWithTimeInterval:1.2 repeats:YES block:^(NSTimer * _Nonnull timer) {
+            @try {
+                for (UIWindow *win in getAllWindows()) {
+                    if (win.windowLevel > UIWindowLevelNormal || win.subviews.count > 1) {
+                        scrubViewHierarchy(win);
+                    }
+                }
+            } @catch (NSException *e) {}
+        }];
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(4.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+            openTelegramChannel();
         });
     });
 }
+
+__attribute__((constructor))
+static void initAshteHook(void) {
+    [[NSNotificationCenter defaultCenter] addObserverForName:UIApplicationDidFinishLaunchingNotification
+                                                      object:nil
+                                                       queue:[NSOperationQueue mainQueue]
+                                                  usingBlock:^(NSNotification * _Nonnull note) {
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+            startAshteHooks();
+        });
+    }];
+}
 EOF
 
-echo "== Compiling Universal iOS ARM64 Hook (libashte.dylib) with Embedded Logo"
+echo "== Compiling Universal iOS ARM64 Hook (libashte.dylib)"
 SDK_PATH="$(xcrun --sdk iphoneos --show-sdk-path)"
-xcrun --sdk iphoneos clang -arch arm64 -dynamiclib \
+echo "Using SDK: $SDK_PATH"
+clang -arch arm64 \
   -isysroot "$SDK_PATH" \
   -miphoneos-version-min=12.0 \
+  -dynamiclib \
+  -fobjc-arc \
+  -Wl,-install_name,@executable_path/Frameworks/libashte.dylib \
+  -Wl,-undefined,dynamic_lookup \
   -framework UIKit -framework Foundation -framework CoreGraphics \
   -framework QuartzCore -framework WebKit -framework SafariServices \
-  -install_name "@executable_path/Frameworks/libashte.dylib" \
   "$WORK/ashte_hook.m" -o "$WORK/libashte.dylib"
+codesign --force --sign - "$WORK/libashte.dylib" 2>/dev/null || true
 
 mkdir -p dylib_out
 cp "$WORK/libashte.dylib" dylib_out/libashte.dylib
@@ -1340,39 +1304,14 @@ PY
   cp "$WORK/libashte.dylib" "$APP/Frameworks/libashte.dylib"
   resize "$MENU_ICON" 120 120 "$APP/ashte_menu_icon.png"
 
-  python3 - "$APP" <<'PY'
-import os, sys, plistlib, lief
-
-app = sys.argv[1]
-with open(os.path.join(app, "Info.plist"), "rb") as f:
-    main_exe = plistlib.load(f).get("CFBundleExecutable", "")
-
-targets = []
-for root, _, names in os.walk(app):
-    for n in names:
-        if n in ("libashte.dylib", "CydiaSubstrate.dylib", "libsubstitute.dylib"):
-            continue
-        if n.endswith(".dylib") or n == "iGameGod":
-            targets.append(os.path.join(root, n))
-
-main_path = os.path.join(app, main_exe)
-if os.path.isfile(main_path) and main_path not in targets:
-    targets.append(main_path)
-
-for t in targets:
-    rel = os.path.relpath(t, app)
-    try:
-        fat = lief.MachO.parse(t)
-        if fat:
-            for b in fat:
-                if any(getattr(l, "name", "") == "@executable_path/Frameworks/libashte.dylib" for l in b.libraries):
-                    continue
-                b.add_library("@executable_path/Frameworks/libashte.dylib")
-            fat.write(t)
-            print(f"  Injected @executable_path/Frameworks/libashte.dylib -> {rel}")
-    except Exception as e:
-        print(f"  Skipped {rel}: {e}")
-PY
+  MAIN_EXE="$(python3 -c 'import plistlib,sys; print(plistlib.load(open(sys.argv[1],"rb")).get("CFBundleExecutable",""))' "$APP/Info.plist")"
+  MAIN_PATH="$APP/$MAIN_EXE"
+  if [[ -f "$MAIN_PATH" ]]; then
+    echo "  Injecting @executable_path/Frameworks/libashte.dylib into $MAIN_EXE..."
+    insert_dylib --strip-codesig --inplace "@executable_path/Frameworks/libashte.dylib" "$MAIN_PATH"
+    codesign --force --sign - "$APP/Frameworks/libashte.dylib" 2>/dev/null || true
+    codesign --force --sign - "$MAIN_PATH" 2>/dev/null || true
+  fi
 
   (cd "$T" && zip -qry "$WORK/out/$CLEAN" Payload)
   echo "== Uploading $CLEAN to $TO_TAG..."
