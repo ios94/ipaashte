@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ipa-rebrand.sh (Universal Frameworks Injection + Auto-Kill "Join ViP" + Blue Menu + Telegram Popup + Check0ver rename)
+# ipa-rebrand.sh (Universal Frameworks Injection + Auto-Kill "Join ViP" + Blue Menu + Telegram Popup + Check0ver rename + Header logo swap)
 
 set -euo pipefail
 
@@ -60,7 +60,7 @@ if [[ -n "$IPA_LINK" ]]; then
   esac
 fi
 NEW_LOGO="${NEW_LOGO:-logo.png}"
-MENU_TITLE="${MENU_TITLE:-Ashte Mod}"
+MENU_TITLE="${MENU_TITLE:-AshteMobile}"
 MENU_ICON="${MENU_ICON:-menu_icon.png}"
 MENU_COLOR_HEX="${MENU_COLOR_HEX:-1E64E8}"
 MENU_MODERN="${MENU_MODERN:-true}"   # true = rounded/modern menu look, false = keep original shape
@@ -658,6 +658,39 @@ static BOOL isIOSGodsNoticeText(NSString *s) {
     return NO;
 }
 
+// ---- Header logo swap: replaces the Check0ver mascot (any image on the LEFT side of the menu header) ----
+// Works for UIImageView, UIButton images and plain views that draw an image through layer.contents.
+// It re-applies itself on every timer tick, so it also wins if the mod menu sets its own image again.
+static void ashteSwapHeaderIcon(UIView *v, UIView *root, UIImage *img) {
+    if (!v || !root || !img) return;
+    CGRect r = [v convertRect:v.bounds toView:root];
+    BOOL inHeaderLeft = (r.origin.y < 70.0 && CGRectGetMidX(r) < root.bounds.size.width * 0.5);
+    BOOL okSize = (r.size.width >= 20.0 && r.size.width <= 140.0 &&
+                   r.size.height >= 20.0 && r.size.height <= 160.0);
+    if (inHeaderLeft && okSize && ![v isKindOfClass:[UILabel class]]) {
+        if ([v isKindOfClass:[UIImageView class]]) {
+            UIImageView *iv = (UIImageView *)v;
+            if (iv.image != img) {
+                iv.image = img;
+                iv.contentMode = UIViewContentModeScaleAspectFit;
+            }
+            return;
+        } else if ([v isKindOfClass:[UIButton class]]) {
+            UIButton *b = (UIButton *)v;
+            UIImage *cur = [b imageForState:UIControlStateNormal];
+            if (cur && cur != img) {
+                [b setImage:img forState:UIControlStateNormal];
+            }
+            return;
+        } else if (v.layer.contents) {
+            v.layer.contents = (__bridge id)img.CGImage;
+            v.layer.contentsGravity = kCAGravityResizeAspect;
+            return;
+        }
+    }
+    for (UIView *s in [v.subviews copy]) ashteSwapHeaderIcon(s, root, img);
+}
+
 static void scrubViewHierarchy(UIView *view) {
     if (!view || view.hidden) return;
 
@@ -753,7 +786,7 @@ static void scrubViewHierarchy(UIView *view) {
         }
     }
 
-    // 3b. Recolor the blue menu (only inside the menu box)
+    // 3b. Recolor the blue menu (only inside the menu box) + swap the header logo
     if ([view isKindOfClass:[UILabel class]]) {
         NSCharacterSet *ws = [NSCharacterSet whitespaceAndNewlineCharacterSet];
         NSString *tt = [((UILabel *)view).text stringByTrimmingCharactersInSet:ws];
@@ -763,6 +796,7 @@ static void scrubViewHierarchy(UIView *view) {
             if (!root) root = view.superview.superview;
             if (root) {
                 recolorBlueView(root);
+                ashteSwapHeaderIcon(root, root, getCustomMenuIcon());
                 if (kAshteModern) ashteModernize(root);
             }
         }
