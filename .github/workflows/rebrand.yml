@@ -26,13 +26,6 @@ on:
           - "true"
           - "false"
         default: "true"
-      dylib_only:
-        description: "First time choose true (builds dylib), after that always false"
-        type: choice
-        options:
-          - "false"
-          - "true"
-        default: "false"
       ipa_link:
         description: "Optional: direct link of ONE IPA (Empty = all IPAs from from_tag)"
         required: false
@@ -47,7 +40,7 @@ permissions:
 
 jobs:
   rebrand:
-    runs-on: ${{ inputs.dylib_only == 'true' && 'macos-latest' || 'ubuntu-latest' }}
+    runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
       - name: Checkout repository
@@ -68,19 +61,10 @@ jobs:
           MENU_TITLE: ${{ inputs.menu_title }}
           MENU_COLOR_HEX: ${{ inputs.menu_color_hex }}
           MENU_MODERN: ${{ inputs.menu_modern }}
-          DYLIB_ONLY: ${{ inputs.dylib_only }}
           IPA_LINK: ${{ inputs.ipa_link }}
           PAGE_LINK: ${{ inputs.page_link }}
         run: |
           bash ./ipa-rebrand.sh
-
-      - name: Upload libashte.dylib as artifact
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: libashte-dylib
-          path: dylib_out/libashte.dylib
-          if-no-files-found: ignore
 
       - name: Commit ashte.json, img and imgg
         run: |
