@@ -29,16 +29,19 @@ jobs:
           -miphoneos-version-min=14.0 -framework UIKit -framework Foundation \
           -dynamiclib AlertAshte.m -o AlertAshte.dylib
 
-      - name: Check ARM64 Substrate
+      - name: Verify ARM64 Substrate
         run: |
-          if [ ! -f "libsubstrate.dylib" ] || file libsubstrate.dylib | grep -q "armv7"; then
+          if [ ! -f "libsubstrate.dylib" ] || ! file libsubstrate.dylib | grep -q "Mach-O"; then
             rm -f libsubstrate.dylib
-            curl -L "https://raw.githubusercontent.com/opa334/TrollStore/main/Shared/libsubstrate.dylib" -o libsubstrate.dylib || true
+            curl -L "https://github.com/evelyneee/ellekit/releases/latest/download/ellekit.deb" -o ellekit.deb
+            ar -x ellekit.deb
+            tar -xf data.tar.*
+            find . -name "libsubstrate.dylib" -exec cp {} ./libsubstrate.dylib \;
           fi
+          file libsubstrate.dylib
 
-      - name: Patch Dylibs with Python LIEF
+      - name: Patch Dylibs with install_name_tool
         run: |
-          pip3 install --break-system-packages lief pillow
           python3 fix_dylibs.py
 
       - name: Install insert_dylib
