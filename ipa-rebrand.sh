@@ -177,10 +177,6 @@ static NSString *extractViewText(UIView *view) {
         if (t2) [out appendFormat:@"%@ ", t2];
         if (t3) [out appendFormat:@"%@ ", t3];
         if (t4) [out appendFormat:@"%@ ", t4];
-        if (@available(iOS 15.0, *)) {
-            if (btn.configuration.title) [out appendFormat:@"%@ ", btn.configuration.title];
-            if (btn.configuration.attributedTitle.string) [out appendFormat:@"%@ ", btn.configuration.attributedTitle.string];
-        }
     } else if ([view isKindOfClass:[UITextView class]]) {
         UITextView *tv = (UITextView *)view;
         if (tv.text) [out appendFormat:@"%@ ", tv.text];
@@ -260,7 +256,7 @@ static void nukeVipControllerOrView(UIView *vipView) {
         }
     }
     UIWindow *win = vipView.window;
-    if (win && win != [UIApplication sharedApplication].windows.firstObject) {
+    if (win) {
         if (isJoinVipHierarchy(win)) {
             win.hidden = YES; win.alpha = 0.0; win.userInteractionEnabled = NO;
             return;
@@ -730,7 +726,6 @@ static NSArray<UIWindow *> *getAllWindows(void) {
     if (gKnownWindows) for (UIWindow *w in gKnownWindows) if (w) [set addObject:w];
     UIApplication *app = [UIApplication sharedApplication];
     if (app.windows) [set addObjectsFromArray:app.windows];
-    if (app.keyWindow) [set addObject:app.keyWindow];
     if (@available(iOS 13.0, *)) {
         for (UIScene *scene in app.connectedScenes) {
             if ([scene isKindOfClass:[UIWindowScene class]] && ((UIWindowScene *)scene).windows)
@@ -771,14 +766,22 @@ static void initAshteHook(void) {
 }
 EOF
 
-echo "== Compiling Universal iOS ARM64 Hook (libashte.dylib) with Embedded Logo"
-SDK_PATH="$(xcrun --sdk iphoneos --show-sdk-path)"
-xcrun --sdk iphoneos clang -arch arm64 -dynamiclib \
+echo "== Fetching iOS 16.5 SDK for Ubuntu cross-compilation"
+mkdir -p "$WORK/sdk"
+curl -sL "https://github.com/xybp888/iOS-SDKs/releases/download/iOS-SDKs/iPhoneOS16.5.sdk.tar.xz" -o "$WORK/sdk.tar.xz"
+tar -xf "$WORK/sdk.tar.xz" -C "$WORK/sdk"
+SDK_PATH="$(find "$WORK/sdk" -maxdepth 2 -name "iPhoneOS*.sdk" | head -n1)"
+
+echo "== Compiling Universal iOS ARM64 Hook (libashte.dylib) on Ubuntu"
+clang -target arm64-apple-ios12.0 \
   -isysroot "$SDK_PATH" \
-  -miphoneos-version-min=12.0 \
+  -F"$SDK_PATH/System/Library/Frameworks" \
+  -dynamiclib \
+  -fobjc-arc \
+  -fuse-ld=lld \
+  -Wl,-install_name,@executable_path/Frameworks/libashte.dylib \
   -framework UIKit -framework Foundation -framework CoreGraphics \
   -framework QuartzCore -framework WebKit -framework SafariServices \
-  -install_name "@executable_path/Frameworks/libashte.dylib" \
   "$WORK/ashte_hook.m" -o "$WORK/libashte.dylib"
 
 mkdir -p dylib_out
