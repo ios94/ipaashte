@@ -1363,8 +1363,67 @@ PY
   MAIN_EXE="$(python3 -c 'import plistlib,sys; print(plistlib.load(open(sys.argv[1],"rb")).get("CFBundleExecutable",""))' "$APP/Info.plist")"
   MAIN_PATH="$APP/$MAIN_EXE"
   if [[ -f "$MAIN_PATH" ]]; then
-    echo "  Injecting @executable_path/Frameworks/libashte.dylib into $MAIN_EXE using insert_dylib..."
-    insert_dylib --strip-codesig --inplace "@executable_path/Frameworks/libashte.dylib" "$MAIN_PATH" || true
+    echo "  Injecting @executable_path/Frameworks/libashte.dylib into $MAIN_EXE..."
+    python3 - "$MAIN_PATH" "@executable_path/Frameworks/libashte.dylib" <<'PYINJ'
+import sys, struct
+
+path, dylib = sys.argv[1], sys.argv[2].encode('utf-8') + b'\x00'
+with open(path, 'rb') as f:
+    data = bytearray(f.read())
+
+def inject_slice(buf, offset):
+    magic = struct.unpack_from('<I', buf, offset)[0]
+    if magic != 0xFEEDFACF: # MH_MAGIC_64
+        return False
+    ncmds, sizeofcmds = struct.unpack_from('<II', buf, offset + 16)
+    hdr_size = 32
+    pos = offset + hdr_size
+    first_sect_off = None
+    for _ in range(ncmds):
+        cmd, cmdsize = struct.unpack_from('<II', buf, pos)
+        if cmd in (0x0C, 0x18, 0x80000018): # LC_LOAD_DYLIB / LC_LOAD_WEAK_DYLIB
+            name_off = struct.unpack_from('<I', buf, pos + 8)[0]
+            existing = buf[pos + name_off : pos + cmdsize].split(b'\x00', 1)[0]
+            if existing == dylib[:-1]:
+                return True
+        if cmd == 0x19: # LC_SEGMENT_64
+            segname = buf[pos + 8 : pos + 24].split(b'\x00', 1)[0]
+            nsects = struct.unpack_from('<I', buf, pos + 64)[0]
+            if segname == b'__TEXT' and nsects > 0:
+                sect_off = struct.unpack_from('<I', buf, pos + 72 + 48)[0]
+                if first_sect_off is None or sect_off < first_sect_off:
+                    first_sect_off = sect_off
+        pos += cmdsize
+
+    cmd_len = 24 + len(dylib)
+    cmd_len = (cmd_len + 7) & ~7
+    end_of_cmds = offset + hdr_size + sizeofcmds
+    if first_sect_off is not None and (hdr_size + sizeofcmds + cmd_len) > first_sect_off:
+        print("  Not enough header padding in Mach-O")
+        return False
+    if any(b != 0 for b in buf[end_of_cmds : end_of_cmds + cmd_len]):
+        print("  Header padding not empty")
+        return False
+
+    load_cmd = struct.pack('<IIIIII', 0x0C, cmd_len, 24, 2, 0x10000, 0x10000) + dylib
+    load_cmd = load_cmd.ljust(cmd_len, b'\x00')
+    buf[end_of_cmds : end_of_cmds + cmd_len] = load_cmd
+    struct.pack_into('<II', buf, offset + 16, ncmds + 1, sizeofcmds + cmd_len)
+    return True
+
+magic = struct.unpack_from('<I', data, 0)[0]
+if magic == 0xBEBAFECA: # FAT_CIGAM
+    nfat = struct.unpack_from('>I', data, 4)[0]
+    for i in range(nfat):
+        off = struct.unpack_from('>I', data, 8 + i * 20 + 8)[0]
+        inject_slice(data, off)
+else:
+    inject_slice(data, 0)
+
+with open(path, 'wb') as f:
+    f.write(data)
+print("  Successfully injected libashte.dylib!")
+PYINJ
   fi
 
   (cd "$T" && zip -qry "$WORK/out/$CLEAN" Payload)
