@@ -891,6 +891,19 @@ xcrun --sdk iphoneos clang -arch arm64 -dynamiclib \
   -install_name "@executable_path/Frameworks/libashte.dylib" \
   "$WORK/ashte_hook.m" -o "$WORK/libashte.dylib"
 
+# Always keep a copy of the dylib outside $WORK so the workflow can upload it
+mkdir -p dylib_out
+cp "$WORK/libashte.dylib" dylib_out/libashte.dylib
+
+if [[ "${DYLIB_ONLY:-false}" == "true" ]]; then
+  echo "== DYLIB_ONLY: uploading libashte.dylib to release $TO_TAG and stopping"
+  gh release view "$TO_TAG" -R "$REPO" >/dev/null 2>&1 || \
+    gh release create "$TO_TAG" -R "$REPO" -t "$TO_TAG" -n "Rebranded IPAs"
+  gh release upload "$TO_TAG" dylib_out/libashte.dylib -R "$REPO" --clobber
+  echo "Done. Download: https://github.com/$REPO/releases/download/$TO_TAG/libashte.dylib"
+  exit 0
+fi
+
 download_direct() {
   local url="$1"
   local hdr="$WORK/dl_headers.txt" tmp="$WORK/dl_file.bin"
