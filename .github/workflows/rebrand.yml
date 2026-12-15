@@ -41,10 +41,16 @@ permissions:
 
 jobs:
   rebrand:
-    runs-on: macos-latest
+    runs-on: macos-14
+    timeout-minutes: 60
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+
+      - name: Free up disk space
+        run: |
+          rm -rf /Users/runner/Library/Developer/CoreSimulator/Volumes/* || true
+          df -h
 
       - name: Install Pillow & LIEF
         run: pip3 install --break-system-packages --quiet pillow lief
@@ -84,12 +90,11 @@ jobs:
           mkdir -p img imgg
           git config user.name "github-actions"
           git config user.email "github-actions@users.noreply.github.com"
-          git add ashte.json
-          git add img imgg
+          git add ashte.json img imgg
           if git diff --cached --quiet; then
             echo "No changes in ashte.json / images"
           else
             git commit -m "Update ashte.json"
-            git pull --rebase --autostash
+            git pull --rebase -X theirs || true
             git push
           fi
