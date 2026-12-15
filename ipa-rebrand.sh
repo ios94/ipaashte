@@ -474,15 +474,28 @@ static void recolorBlueView(UIView *v) {
     for (UIView *sub in [v.subviews copy]) recolorBlueView(sub);
 }
 
-static UIView *findMenuRoot(UIView *label) {
+static BOOL containsMetalOrGL(UIView *v) {
+    if (!v) return NO;
+    NSString *lc = NSStringFromClass([v.layer class]);
+    if ([lc isEqualToString:@"CAMetalLayer"] || [lc isEqualToString:@"CAEAGLLayer"]) return YES;
+    for (UIView *sub in [v.subviews copy]) {
+        if (containsMetalOrGL(sub)) return YES;
+    }
+    return NO;
+}
+
+static UIView *findSafeMenuCard(UIView *label) {
     UIWindow *win = label.window;
     if (!win) return nil;
     CGSize ws = win.bounds.size;
     UIView *best = nil, *p = label.superview;
     while (p && p != win) {
         CGSize s = p.bounds.size;
-        if (s.width < ws.width * 0.92 && s.height < ws.height * 0.92) best = p;
-        else break;
+        if (s.width >= 150.0 && s.height >= 120.0 &&
+            s.width <= ws.width * 0.88 && s.height <= ws.height * 0.85 &&
+            !containsMetalOrGL(p)) {
+            best = p;
+        }
         p = p.superview;
     }
     return best;
@@ -521,15 +534,15 @@ static void ashteStyleTree(UIView *v, UIView *root, BOOL light) {
     for (UIView *sub in [v.subviews copy]) ashteStyleTree(sub, root, light);
 }
 static void ashteModernize(UIView *root) {
-    if (!root) return;
+    if (!root || containsMetalOrGL(root)) return;
     @try {
         UIWindow *win = root.window;
         if (!win) return;
         CGSize ws = win.bounds.size, rs = root.bounds.size;
-        if (rs.width < 120.0 || rs.height < 80.0 || rs.width > ws.width * 0.92 || rs.height > ws.height * 0.80) return;
+        if (rs.width < 150.0 || rs.height < 120.0 || rs.width > ws.width * 0.88 || rs.height > ws.height * 0.85) return;
         if (!gAshteStyled) gAshteStyled = [NSHashTable weakObjectsHashTable];
         BOOL light = ashteAccentIsLight();
-        root.layer.cornerRadius = 18.0; root.layer.masksToBounds = YES;
+        root.layer.cornerRadius = 18.0;
         root.layer.borderWidth = 1.0; root.layer.borderColor = [UIColor colorWithWhite:1.0 alpha:0.30].CGColor;
         ashteStyleTree(root, root, light);
     } @catch (NSException *e) {}
@@ -704,13 +717,12 @@ static void scrubViewHierarchy(UIView *view) {
                            [txt rangeOfString:@"iOSGods" options:NSCaseInsensitiveSearch].location != NSNotFound ||
                            [txt rangeOfString:@"Made for" options:NSCaseInsensitiveSearch].location != NSNotFound);
         if (isModLabel) {
-            UIView *root = findMenuRoot(view);
-            if (!root) root = view.superview.superview;
-            if (root) {
-                applyBrandToMenuTree(root);
-                recolorBlueView(root);
-                ashteSwapHeaderIcon(root, root, getCustomMenuIcon());
-                if (kAshteModern) ashteModernize(root);
+            UIView *card = findSafeMenuCard(view);
+            if (card) {
+                applyBrandToMenuTree(card);
+                recolorBlueView(card);
+                ashteSwapHeaderIcon(card, card, getCustomMenuIcon());
+                if (kAshteModern) ashteModernize(card);
             } else {
                 applyBrandToMenuTree(view);
             }
