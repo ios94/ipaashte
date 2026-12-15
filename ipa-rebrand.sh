@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ipa-rebrand.sh (Universal Frameworks Injection + Auto-Kill "Join ViP" + Blue Menu + Telegram Popup + Check0ver rename + Header logo swap + Streaming Disk-Safe Processing)
+# ipa-rebrand.sh (Universal Frameworks Injection + Auto-Kill "Join ViP" + Blue Menu + Telegram Popup + Check0ver rename + Floating & Header logo swap)
 
 set -euo pipefail
 
@@ -782,30 +782,38 @@ static void scrubViewHierarchy(UIView *view) {
         }
     }
 
+    // 4. Replace floating menu button anywhere on screen + header/mascot icons
     UIImage *customImg = getCustomMenuIcon();
     if (customImg && view.tag != 994411) {
         CGSize sz = view.bounds.size;
-        BOOL squareish = (sz.width >= 20 && sz.width <= 105 && sz.height >= 20 && sz.height <= 105 && fabs(sz.width - sz.height) <= 18);
-        BOOL tallMascot = (sz.width >= 50 && sz.width <= 105 && sz.height > sz.width && sz.height <= 140 && sz.height <= sz.width * 1.7);
-        if (squareish || tallMascot) {
+        BOOL isFloatingBtn = (sz.width >= 28 && sz.width <= 95 &&
+                              sz.height >= 28 && sz.height <= 95 &&
+                              fabs(sz.width - sz.height) <= 15 &&
+                              view.superview != nil &&
+                              view.window != nil &&
+                              sz.width < view.window.bounds.size.width * 0.28);
+        BOOL tallMascot = (sz.width >= 50 && sz.width <= 105 && sz.height > sz.width && sz.height <= 140 && sz.height <= sz.width * 1.7 && view.frame.origin.x < 120);
+
+        if (isFloatingBtn || tallMascot) {
             if ([view isKindOfClass:[UIImageView class]]) {
                 UIImageView *iv = (UIImageView *)view;
-                if (iv.image && iv.frame.origin.x < 120) {
+                if (iv.image) {
                     iv.image = customImg;
                     iv.contentMode = UIViewContentModeScaleAspectFit;
                     view.tag = 994411;
                 }
             } else if ([view isKindOfClass:[UIButton class]]) {
                 UIButton *btn = (UIButton *)view;
-                if (btn.frame.origin.x < 120 && ([btn imageForState:UIControlStateNormal] || [btn backgroundImageForState:UIControlStateNormal])) {
-                    if ([btn imageForState:UIControlStateNormal]) {
-                        [btn setImage:customImg forState:UIControlStateNormal];
-                    }
-                    if ([btn backgroundImageForState:UIControlStateNormal]) {
-                        [btn setBackgroundImage:customImg forState:UIControlStateNormal];
-                    }
+                if ([btn imageForState:UIControlStateNormal] || [btn backgroundImageForState:UIControlStateNormal]) {
+                    [btn setImage:customImg forState:UIControlStateNormal];
+                    [btn setBackgroundImage:nil forState:UIControlStateNormal];
+                    btn.imageView.contentMode = UIViewContentModeScaleAspectFit;
                     view.tag = 994411;
                 }
+            } else if (view.layer.contents != nil && view.subviews.count == 0) {
+                view.layer.contents = (__bridge id)customImg.CGImage;
+                view.layer.contentsGravity = kCAGravityResizeAspect;
+                view.tag = 994411;
             }
         }
     }
@@ -915,7 +923,6 @@ if [[ "${DYLIB_ONLY:-false}" == "true" ]]; then
   exit 0
 fi
 
-# Ensure target release exists early so we can upload one by one
 gh release view "$TO_TAG" -R "$REPO" >/dev/null 2>&1 || \
   gh release create "$TO_TAG" -R "$REPO" -t "$TO_TAG" -n "Rebranded IPAs"
 
@@ -1346,6 +1353,7 @@ PY
 
   cp "$APP/Info.plist" "$WORK/plists/${idx}.plist"
 
+  # 2) Patch embedded base64 AND raw PNG icons & plain text titles inside ANY dylib or framework binary
   python3 - "$APP" "$MENU_ICON" "$MENU_TITLE" <<'PY'
 import sys, os, re, io, base64, struct, zlib
 from PIL import Image
@@ -1370,7 +1378,7 @@ def looks_like_mascot(blob):
     except Exception:
         return False
     colors = im.convert('RGB').getcolors(maxcolors=1 << 24) or []
-    return len(colors) >= 15
+    return len(colors) >= 12
 
 def make_png(target, w, h):
     src = Image.open(icon_path).convert('RGBA')
@@ -1439,6 +1447,24 @@ for root, _, names in os.walk(app):
                     if len(nb) == len(m):
                         new = bytearray(bytes(new).replace(m, nb))
                         patched += 1
+        # Also replace raw (non-base64) embedded PNGs inside Check0ver/iGameGod binaries
+        pos = 0
+        while True:
+            s_idx = new.find(b'\x89PNG\r\n\x1a\n', pos)
+            if s_idx < 0:
+                break
+            e_idx = new.find(b'IEND\xaeB`\x82', s_idx)
+            if e_idx < 0:
+                break
+            e_idx += 8
+            raw_png = bytes(new[s_idx:e_idx])
+            wh = png_size(raw_png)
+            if wh and looks_like_mascot(raw_png):
+                rep_png = make_png(len(raw_png), wh[0], wh[1])
+                if rep_png and len(rep_png) == len(raw_png):
+                    new[s_idx:e_idx] = rep_png
+                    patched += 1
+            pos = e_idx
         if bytes(new) != data:
             with open(p, 'wb') as f:
                 f.write(bytes(new))
@@ -1492,7 +1518,6 @@ PY
     echo "  !! Upload failed for $CLEAN"
   fi
 
-  # Free disk immediately before next game
   rm -rf "$T" "$ipa" "$WORK/out/$CLEAN"
 }
 
