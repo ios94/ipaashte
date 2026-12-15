@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ipa-rebrand.sh (Universal Frameworks Injection + Auto-Kill "Join ViP" + Blue Menu + Telegram Popup + Check0ver rename + Header logo swap)
+# ipa-rebrand.sh (Universal Frameworks Injection + Auto-Kill "Join ViP" + Blue Menu + Telegram Popup + Check0ver rename + Header logo swap + Streaming Disk-Safe Processing)
 
 set -euo pipefail
 
@@ -7,12 +7,11 @@ REPO="${REPO:-USERNAME/REPO}"
 FROM_TAG="${FROM_TAG:-V.1}"
 TO_TAG="${TO_TAG:-V.5}"
 NEW_NAME="${NEW_NAME:-keep}"
-GAME="${GAME:-all}"                 # all = every game, or part of the IPA file name
-SKIP_EXISTING="${SKIP_EXISTING:-true}"  # true = skip IPAs already uploaded to TO_TAG
-IPA_LINK="${IPA_LINK:-}"             # optional: full release link of ONE ipa to process
-PAGE_LINK="${PAGE_LINK:-}"           # optional: app page link (icon/screenshots source), used for ONE ipa only
+GAME="${GAME:-all}"
+SKIP_EXISTING="${SKIP_EXISTING:-true}"
+IPA_LINK="${IPA_LINK:-}"
+PAGE_LINK="${PAGE_LINK:-}"
 
-# If both links were pasted into ipa_link (separated by space / comma / new line), split them
 if [[ -n "${IPA_LINK//[[:space:]]/}" ]]; then
   _split="$(python3 - "$IPA_LINK" <<'PYL'
 import sys, re
@@ -40,7 +39,6 @@ if [[ -n "$IPA_LINK" ]]; then
   SKIP_EXISTING="false"
   case "$IPA_LINK" in
     https://github.com/*/releases/download/*/*)
-      # GitHub release asset (this repo or any other repo)
       SRC_REPO="${IPA_LINK#https://github.com/}"
       SRC_REPO="${SRC_REPO%%/releases/*}"
       rest="${IPA_LINK#*/releases/download/}"
@@ -49,7 +47,6 @@ if [[ -n "$IPA_LINK" ]]; then
       echo "== GitHub release link: repo=$SRC_REPO tag=$FROM_TAG file=$LINK_FILE"
       ;;
     http://*|https://*)
-      # Any other direct link (Dropbox, Google Drive, your own server, ...)
       DIRECT_URL="$IPA_LINK"
       echo "== Direct link mode"
       ;;
@@ -59,11 +56,12 @@ if [[ -n "$IPA_LINK" ]]; then
       ;;
   esac
 fi
+
 NEW_LOGO="${NEW_LOGO:-logo.png}"
 MENU_TITLE="${MENU_TITLE:-AshteMobile}"
 MENU_ICON="${MENU_ICON:-menu_icon.png}"
 MENU_COLOR_HEX="${MENU_COLOR_HEX:-1E64E8}"
-MENU_MODERN="${MENU_MODERN:-true}"   # true = rounded/modern menu look, false = keep original shape
+MENU_MODERN="${MENU_MODERN:-true}"
 if [[ "$MENU_MODERN" == "true" ]]; then MODERN_FLAG=1; else MODERN_FLAG=0; fi
 TELEGRAM_URL="${TELEGRAM_URL:-https://t.me/ashtemobile}"
 
@@ -89,7 +87,6 @@ WORK="$(pwd)/work"
 rm -rf "$WORK"
 mkdir -p "$WORK/in" "$WORK/out"
 
-# Convert HEX to RGB floats (0.0 - 1.0)
 read -r R_FLT G_FLT B_FLT HR_FLT HG_FLT HB_FLT < <(python3 - "$MENU_COLOR_HEX" <<'PY'
 import sys
 h = sys.argv[1].lstrip('#').strip()
@@ -147,7 +144,6 @@ static BOOL isMenuRed(UIColor *color, BOOL *isDarkHeader) {
     return NO;
 }
 
-// Extracts text from ANY UIView (UILabel, UIButton, UITextView, AttributedText, iOS 15+ UIButtonConfiguration, CATextLayer)
 static NSString *extractViewText(UIView *view) {
     if (!view) return nil;
     NSMutableString *out = [NSMutableString string];
@@ -229,7 +225,6 @@ static UIViewController *findOwningViewController(UIView *view) {
     return nil;
 }
 
-// Fires "Maybe Later" button or tap gesture if found
 static BOOL clickMaybeLater(UIView *root) {
     if (!root) return NO;
     NSString *txt = extractViewText(root);
@@ -269,7 +264,6 @@ static void nukeVipControllerOrView(UIView *vipView) {
         }
     }
 
-    // If added directly to a window or custom overlay window
     UIWindow *win = vipView.window;
     if (win && win != [UIApplication sharedApplication].windows.firstObject) {
         if (isJoinVipHierarchy(win)) {
@@ -302,7 +296,6 @@ static void openTelegramChannel(void) {
     });
 }
 
-// Redirect any external social/mod URL to Telegram
 static void (*orig_openURL_opts)(id, SEL, NSURL *, NSDictionary *, void (^)(BOOL)) = NULL;
 static void hooked_openURL_opts(id self, SEL _cmd, NSURL *url, NSDictionary *options, void (^completion)(BOOL)) {
     NSString *s = url.absoluteString.lowercaseString ?: @"";
@@ -321,8 +314,6 @@ static BOOL hooked_openURL(id self, SEL _cmd, NSURL *url) {
     return orig_openURL(self, _cmd, url);
 }
 
-// Heart button: its x.com / twitter.com page is shown in an in-app Safari view.
-// Only that page is replaced by the Telegram app. Nothing else is touched.
 static const void *kHeartKey = &kHeartKey;
 static BOOL isHeartLink(NSURL *url) {
     NSString *s = url.absoluteString.lowercaseString ?: @"";
@@ -346,7 +337,6 @@ static id hooked_sfInitReader(id self, SEL _cmd, NSURL *url, BOOL reader) {
     return obj;
 }
 
-// Hook UIViewController viewDidAppear: to immediately dismiss any "Join ViP" modal VC
 static void (*orig_viewDidAppear)(UIViewController *, SEL, BOOL) = NULL;
 static void hooked_viewDidAppear(UIViewController *self, SEL _cmd, BOOL animated) {
     orig_viewDidAppear(self, _cmd, animated);
@@ -358,7 +348,6 @@ static void hooked_viewDidAppear(UIViewController *self, SEL _cmd, BOOL animated
     }
 }
 
-// Intercept UIViewController presentViewController
 static void (*orig_presentVC)(id, SEL, UIViewController *, BOOL, void (^)(void)) = NULL;
 static void hooked_presentVC(id self, SEL _cmd, UIViewController *vcToPresent, BOOL flag, void (^completion)(void)) {
     if (!vcToPresent) {
@@ -438,7 +427,6 @@ static void hooked_presentVC(id self, SEL _cmd, UIViewController *vcToPresent, B
     orig_presentVC(self, _cmd, vcToPresent, flag, completion);
 }
 
-// Track every UIWindow in the app (even private overlay windows created by iGameGod/iOSGods)
 static void (*orig_didMoveToWindow)(UIView *, SEL) = NULL;
 static void hooked_didMoveToWindow(UIView *self, SEL _cmd) {
     orig_didMoveToWindow(self, _cmd);
@@ -490,7 +478,6 @@ static void scrubLayer(CALayer *layer) {
     }
 }
 
-// ---- Blue menu recolor (only inside the menu box) ----
 static BOOL isMenuBlue(UIColor *color, BOOL *isDark) {
     if (!color) return NO;
     CGFloat r = 0, g = 0, b = 0, a = 0;
@@ -559,7 +546,6 @@ static void recolorBlueView(UIView *v) {
     for (UIView *sub in [v.subviews copy]) recolorBlueView(sub);
 }
 
-// Finds the menu box (smaller than the screen) that contains the title label
 static UIView *findMenuRoot(UIView *label) {
     UIWindow *win = label.window;
     if (!win) return nil;
@@ -575,7 +561,6 @@ static UIView *findMenuRoot(UIView *label) {
     return best;
 }
 
-// ---- Modern menu look (rounded, soft shadow, cleaner text) ----
 static NSHashTable *gAshteStyled = nil;
 
 static BOOL ashteAccentIsLight(void) {
@@ -624,7 +609,6 @@ static void ashteModernize(UIView *root) {
         if (!win) return;
         CGSize ws = win.bounds.size;
         CGSize rs = root.bounds.size;
-        // Safety: only touch a box that really looks like the menu (not a full-screen container)
         if (rs.width < 120.0 || rs.height < 80.0) return;
         if (rs.width > ws.width * 0.92 || rs.height > ws.height * 0.80) return;
 
@@ -658,9 +642,6 @@ static BOOL isIOSGodsNoticeText(NSString *s) {
     return NO;
 }
 
-// ---- Header logo swap: replaces the Check0ver mascot (any image on the LEFT side of the menu header) ----
-// Works for UIImageView, UIButton images and plain views that draw an image through layer.contents.
-// It re-applies itself on every timer tick, so it also wins if the mod menu sets its own image again.
 static void ashteSwapHeaderIcon(UIView *v, UIView *root, UIImage *img) {
     if (!v || !root || !img) return;
     CGRect r = [v convertRect:v.bounds toView:root];
@@ -694,7 +675,6 @@ static void ashteSwapHeaderIcon(UIView *v, UIView *root, UIImage *img) {
 static void scrubViewHierarchy(UIView *view) {
     if (!view || view.hidden) return;
 
-    // 0. If this view or WKWebView is the "Join ViP" screen, kill it immediately!
     NSString *vTxt = extractViewText(view);
     if (containsVipKeywords(vTxt)) {
         UIView *top = view;
@@ -717,7 +697,6 @@ static void scrubViewHierarchy(UIView *view) {
         }];
     }
 
-    // 1. Change Red menu background, switch buttons & layers to Blue
     BOOL isHeader = NO;
     if (isMenuRed(view.backgroundColor, &isHeader)) {
         CGFloat alpha = CGColorGetAlpha(view.backgroundColor.CGColor);
@@ -732,7 +711,6 @@ static void scrubViewHierarchy(UIView *view) {
     }
     scrubLayer(view.layer);
 
-    // 2. Change UISlider & UISwitch red tints to Blue
     if ([view isKindOfClass:[UISlider class]]) {
         UISlider *slider = (UISlider *)view;
         slider.minimumTrackTintColor = [UIColor colorWithRed:${HR_FLT} green:${HG_FLT} blue:${HB_FLT} alpha:1.0];
@@ -743,7 +721,6 @@ static void scrubViewHierarchy(UIView *view) {
         sw.onTintColor = [UIColor colorWithRed:${R_FLT} green:${G_FLT} blue:${B_FLT} alpha:1.0];
     }
 
-    // 2b. Remove the iOSGods notice text and the "More Apps & Hacks" button (keep "Thank you!")
     if ([view isKindOfClass:[UIButton class]]) {
         NSString *bt = extractViewText(view);
         if (bt && [bt rangeOfString:@"More Apps" options:NSCaseInsensitiveSearch].location != NSNotFound) {
@@ -769,7 +746,6 @@ static void scrubViewHierarchy(UIView *view) {
         }
     }
 
-    // 3. Change Labels ("Made for iOSGods.com" / "Check0ver Team" / "Ashte Mod" -> MENU_TITLE)
     if ([view isKindOfClass:[UILabel class]]) {
         UILabel *lbl = (UILabel *)view;
         NSString *txt = lbl.text ?: lbl.attributedText.string;
@@ -778,7 +754,6 @@ static void scrubViewHierarchy(UIView *view) {
             NSString *flat = [[txt stringByTrimmingCharactersInSet:wsx] stringByReplacingOccurrencesOfString:@" " withString:@""];
             if ([flat caseInsensitiveCompare:@"AshteMod"] == NSOrderedSame ||
                 [flat caseInsensitiveCompare:@"AshteMobile"] == NSOrderedSame) {
-                // old mod title ("Ashte Mod") -> the new title; also makes the logo swap below run
                 if (![lbl.text isEqualToString:kNewTitle]) lbl.text = kNewTitle;
             } else if ([txt rangeOfString:@"Check0ver" options:NSCaseInsensitiveSearch].location != NSNotFound ||
                 [txt rangeOfString:@"Checkover" options:NSCaseInsensitiveSearch].location != NSNotFound) {
@@ -792,7 +767,6 @@ static void scrubViewHierarchy(UIView *view) {
         }
     }
 
-    // 3b. Recolor the blue menu (only inside the menu box) + swap the header logo
     if ([view isKindOfClass:[UILabel class]]) {
         NSCharacterSet *ws = [NSCharacterSet whitespaceAndNewlineCharacterSet];
         NSString *tt = [((UILabel *)view).text stringByTrimmingCharactersInSet:ws];
@@ -808,8 +782,6 @@ static void scrubViewHierarchy(UIView *view) {
         }
     }
 
-    // 4. Replace mascot/avatar icon in menu header & floating button with custom logo
-    //    (square-ish icons, and the taller Check0ver mascot that overhangs the header)
     UIImage *customImg = getCustomMenuIcon();
     if (customImg && view.tag != 994411) {
         CGSize sz = view.bounds.size;
@@ -931,7 +903,6 @@ xcrun --sdk iphoneos clang -arch arm64 -dynamiclib \
   -install_name "@executable_path/Frameworks/libashte.dylib" \
   "$WORK/ashte_hook.m" -o "$WORK/libashte.dylib"
 
-# Always keep a copy of the dylib outside $WORK so the workflow can upload it
 mkdir -p dylib_out
 cp "$WORK/libashte.dylib" dylib_out/libashte.dylib
 
@@ -944,91 +915,10 @@ if [[ "${DYLIB_ONLY:-false}" == "true" ]]; then
   exit 0
 fi
 
-download_direct() {
-  local url="$1"
-  local hdr="$WORK/dl_headers.txt" tmp="$WORK/dl_file.bin"
-  mkdir -p "$WORK/in"
-  rm -f "$hdr" "$tmp"
-  url="$(python3 - "$url" <<'PYN'
-import sys, re
-u = sys.argv[1].strip()
-if 'dropbox.com' in u:
-    if re.search(r'([?&])dl=0', u):
-        u = re.sub(r'([?&])dl=0', r'\1dl=1', u)
-    elif 'dl=1' not in u:
-        u += ('&' if '?' in u else '?') + 'dl=1'
-m = re.search(r'drive\.google\.com/file/d/([A-Za-z0-9_-]+)', u) or re.search(r'drive\.google\.com/.*[?&]id=([A-Za-z0-9_-]+)', u)
-if m:
-    u = 'https://drive.usercontent.google.com/download?id=%s&export=download&confirm=t' % m.group(1)
-print(u)
-PYN
-)"
-  echo "== Downloading: $url"
-  curl -L --fail --retry 3 --connect-timeout 30 -A "Mozilla/5.0" -D "$hdr" -o "$tmp" "$url"
-  local name
-  name="$(python3 - "$hdr" "$url" <<'PYN'
-import sys, re, urllib.parse as up
-hdr, url = sys.argv[1], sys.argv[2]
-name = ''
-try:
-    txt = open(hdr, encoding='latin-1').read()
-    ms = re.findall(r"(?im)^content-disposition:.*$", txt)
-    if ms:
-        m = re.search(r"filename\*=(?:UTF-8'')?([^;\r\n]+)", ms[-1], re.I) or re.search(r'filename="?([^";\r\n]+)"?', ms[-1], re.I)
-        if m:
-            name = up.unquote(m.group(1).strip().strip('"'))
-except Exception:
-    pass
-if not name:
-    path = up.unquote(up.urlparse(url).path)
-    name = path.rstrip('/').split('/')[-1]
-name = re.sub(r'[^A-Za-z0-9._-]+', '_', name).strip('._') or 'app'
-if not name.lower().endswith('.ipa'):
-    name += '.ipa'
-print(name)
-PYN
-)"
-  if ! python3 - "$tmp" <<'PYN'
-import sys, zipfile
-try:
-    z = zipfile.ZipFile(sys.argv[1])
-    ok = any(n.startswith('Payload/') and n.endswith('.app/Info.plist') for n in z.namelist())
-except Exception:
-    ok = False
-sys.exit(0 if ok else 1)
-PYN
-  then
-    echo "ERROR: the link did not give a real IPA file (it may be a web page, not a direct download link)."
-    exit 1
-  fi
-  mv "$tmp" "$WORK/in/$name"
-  echo "== Saved as: $name"
-}
+# Ensure target release exists early so we can upload one by one
+gh release view "$TO_TAG" -R "$REPO" >/dev/null 2>&1 || \
+  gh release create "$TO_TAG" -R "$REPO" -t "$TO_TAG" -n "Rebranded IPAs"
 
-mkdir -p "$WORK/in"
-if [[ -n "$DIRECT_URL" ]]; then
-  download_direct "$DIRECT_URL"
-else
-  echo "== Downloading ALL IPAs from $FROM_TAG"
-  if [[ -n "$LINK_FILE" ]]; then
-    PATTERN="$LINK_FILE"
-  elif [[ -z "$GAME" || "$GAME" == "all" ]]; then
-    PATTERN="*.ipa"
-  else
-    PATTERN="*${GAME}*.ipa"
-  fi
-  echo "== Pattern: $PATTERN"
-  if ! gh release download "$FROM_TAG" -R "${SRC_REPO:-$REPO}" -p "$PATTERN" -D "$WORK/in"; then
-    if [[ -n "$SRC_REPO" ]]; then
-      echo "== gh download failed, trying direct download"
-      download_direct "$IPA_LINK"
-    else
-      exit 1
-    fi
-  fi
-fi
-
-# Names already present in the target release (so old games are not redone)
 EXISTING="$WORK/existing.txt"
 : > "$EXISTING"
 if [[ "$SKIP_EXISTING" == "true" && "$GAME" == "all" ]]; then
@@ -1061,7 +951,6 @@ DEFAULTS = {
     "headerURL": "https://ashtemobile.site/logo.png",
 }
 
-
 def fetch(url, timeout=40):
     try:
         req = urllib.request.Request(url, headers=UA)
@@ -1070,7 +959,6 @@ def fetch(url, timeout=40):
     except Exception as e:
         print("  fetch failed: %s (%s)" % (url, e))
         return None
-
 
 def fetch_json(url):
     b = fetch(url)
@@ -1081,7 +969,6 @@ def fetch_json(url):
     except Exception:
         return None
 
-
 def save(path, url):
     b = fetch(url)
     if not b:
@@ -1090,13 +977,10 @@ def save(path, url):
         f.write(b)
     return True
 
-
 def norm(s):
     return re.sub(r"[^a-z0-9]", "", (s or "").lower())
 
-
 def appstore(bundle, name):
-    """Look the app up in the App Store: by bundle id first, then by (similar) name."""
     j = fetch_json("https://itunes.apple.com/lookup?bundleId=%s&country=us&entity=software"
                    % urllib.parse.quote(bundle))
     if j and j.get("resultCount"):
@@ -1113,29 +997,23 @@ def appstore(bundle, name):
             return best
     return None
 
-
-def read_info(path):
+def read_info_file(plist_path):
     try:
-        with zipfile.ZipFile(path) as z:
-            for n in z.namelist():
-                if re.match(r"^Payload/[^/]+\.app/Info\.plist$", n):
-                    return plistlib.loads(z.read(n))
+        with open(plist_path, "rb") as f:
+            return plistlib.loads(f.read())
     except Exception as e:
-        print("  cannot read Info.plist from %s (%s)" % (path, e))
+        print("  cannot read Info.plist (%s)" % e)
     return {}
-
 
 IMG_EXT = (".jpg", ".jpeg", ".png", ".webp")
 IMG_RE = r"\.(?:jpe?g|png|webp)(?:$|[?#])"
 PAGE_LINK = os.environ.get("PAGE_LINK", "").strip()
-
 
 def store_by_id(app_id):
     j = fetch_json("https://itunes.apple.com/lookup?id=%s&country=us" % app_id)
     if j and j.get("resultCount"):
         return j["results"][0]
     return None
-
 
 def meta(html, key):
     k = re.escape(key)
@@ -1146,12 +1024,10 @@ def meta(html, key):
             return m.group(1).strip()
     return None
 
-
 def json_images(node, out):
-    """collect image-like strings from JSON-LD"""
     if isinstance(node, dict):
         for k, v in node.items():
-            if k.lower() in ("image", "screenshot", "screenshots", "thumbnailurl") :
+            if k.lower() in ("image", "screenshot", "screenshots", "thumbnailurl"):
                 for s in (v if isinstance(v, list) else [v]):
                     if isinstance(s, str):
                         out.append(s)
@@ -1163,9 +1039,7 @@ def json_images(node, out):
         for v in node:
             json_images(v, out)
 
-
 def scrape_page(url):
-    """Read an app page (any site, or an App Store link). Returns icon / screenshots / App Store record if found."""
     res = {"store": None, "icon": None, "shots": []}
     appid = r"apps\.apple\.com/[^\s\"'<>]*?/id(\d+)"
     m = re.search(appid, url)
@@ -1205,14 +1079,12 @@ def scrape_page(url):
         res["icon"] = urllib.parse.urljoin(url, ogimg)
     return res
 
-
 def get_icon(url, slug):
     ext = os.path.splitext(urllib.parse.urlparse(url).path)[1].lower()
     if ext not in IMG_EXT:
         ext = ".jpg"
     rel = "img/%s%s" % (slug, ext)
     return rel if (os.path.isfile(rel) or save(rel, url)) else ""
-
 
 def get_shots(urls, slug):
     out = []
@@ -1225,14 +1097,10 @@ def get_shots(urls, slug):
             out.append("%s/%s" % (RAW, rel))
     return out
 
-
 SUFFIX = os.environ.get("NAME_SUFFIX", " - ashtemobile")
 NEW_NAME = os.environ.get("NEW_NAME", "keep").strip()
 
-
 def resolve_name(bundle, plist_name, page_link=""):
-    """App name = real name (from the page's App Store link, or the App Store) + ' - ashtemobile'.
-    Returns (name, found_in_app_store)."""
     if NEW_NAME and NEW_NAME.lower() not in ("keep", "my app"):
         return NEW_NAME, True
     store = None
@@ -1241,14 +1109,11 @@ def resolve_name(bundle, plist_name, page_link=""):
     if not store:
         store = appstore(bundle, plist_name)
     base = (store or {}).get("trackName") or plist_name or ""
-    # drop a marketing subtitle such as "Game Name - Idle Adventure"
     base = re.split(r"\s+[-–—]\s+", base)[0].strip() or (plist_name or "App")
     if not base.lower().endswith(SUFFIX.strip().lower()):
         base += SUFFIX
     return base, bool(store)
 
-
-# command line mode used by the shell script:  make_source.py --name <Info.plist>
 if len(sys.argv) >= 3 and sys.argv[1] == "--name":
     sys.stdout = sys.stderr
     try:
@@ -1260,7 +1125,6 @@ if len(sys.argv) >= 3 and sys.argv[1] == "--name":
     except Exception as e:
         print("name lookup failed: %s" % e)
     sys.exit(0)
-
 
 os.makedirs("img", exist_ok=True)
 os.makedirs("imgg", exist_ok=True)
@@ -1286,26 +1150,25 @@ try:
 except Exception:
     pass
 
-pairs = []
-with open(os.path.join(WORK, "map.tsv"), encoding="utf-8") as f:
-    for line in f:
-        line = line.rstrip("\n")
-        if "\t" in line:
-            pairs.append(tuple(line.split("\t", 1)))
+records = []
+map_path = os.path.join(WORK, "map.tsv")
+if os.path.isfile(map_path):
+    with open(map_path, encoding="utf-8") as f:
+        for line in f:
+            parts = line.rstrip("\n").split("\t")
+            if len(parts) >= 3:
+                records.append((parts[0], parts[1], parts[2]))
 
-for fname, out in pairs:
+for fname, out, plist_copy in records:
     try:
         print("== JSON: %s" % out)
-        info = read_info(os.path.join(WORK, "in", fname))
+        info = read_info_file(plist_copy)
         bundle = info.get("CFBundleIdentifier")
         if not bundle:
             print("  no bundle id, skipped")
             continue
 
         size = sizes.get(out)
-        if not size:
-            p = os.path.join(WORK, "out", out)
-            size = os.path.getsize(p) if os.path.isfile(p) else None
         if not size:
             print("  not found in release %s, skipped" % TAG)
             continue
@@ -1319,7 +1182,6 @@ for fname, out in pairs:
 
         old = by_bundle.get(bundle) or {}
 
-        # ---- icon / screenshots / description: existing entry -> app page -> App Store
         icon_rel = old.get("icon") or ""
         if icon_rel and not os.path.isfile(icon_rel):
             icon_rel = ""
@@ -1327,28 +1189,22 @@ for fname, out in pairs:
         desc = old.get("localizedDescription") or ""
         store = None
 
-        if PAGE_LINK and len(pairs) == 1:
+        if PAGE_LINK and len(records) == 1:
             page = scrape_page(PAGE_LINK)
             store = page["store"]
-            print("  Page: icon=%s screenshots=%d App Store link=%s" % (
-                "yes" if page["icon"] else "no", len(page["shots"]), "yes" if store else "no"))
             if not icon_rel and page["icon"]:
                 icon_rel = get_icon(page["icon"], slug)
             if not shots and page["shots"]:
                 shots = get_shots(page["shots"], slug)
-            if not (page["icon"] or page["shots"] or store):
-                print("  The page gave no readable images (it is probably built with JavaScript). Using the App Store.")
 
         if not (icon_rel and shots and desc):
             if not store:
                 store = appstore(bundle, plist_name)
-            print("  App Store: %s" % ((store or {}).get("trackName") or "not found"))
         if not icon_rel and store and store.get("artworkUrl512"):
             icon_rel = get_icon(store["artworkUrl512"], slug)
         if not shots and store:
             shots = get_shots(store.get("screenshotUrls") or store.get("ipadScreenshotUrls") or [], slug)
 
-        # ---- genres -> description
         genres = [g for g in ((store or {}).get("genres") or []) if g]
         if not desc and genres:
             desc = "Genre: " + ", ".join(genres)
@@ -1364,7 +1220,7 @@ for fname, out in pairs:
         icon_url = ("%s/%s" % (RAW, icon_rel)) if icon_rel else data["iconURL"]
         app_id = old.get("id") or (store or {}).get("trackId") or int(hashlib.md5(bundle.encode()).hexdigest()[:8], 16)
 
-        display, found = resolve_name(bundle, plist_name, PAGE_LINK if len(pairs) == 1 else "")
+        display, found = resolve_name(bundle, plist_name, PAGE_LINK if len(records) == 1 else "")
         if not found and (old.get("name") or "").endswith(SUFFIX.strip()):
             display = old["name"]
 
@@ -1412,26 +1268,35 @@ with open(OUT_JSON, "w", encoding="utf-8") as f:
 print("== %s written: %d app(s)" % (OUT_JSON, len(data["apps"])))
 PYSRC
 
-MAP="$WORK/map.tsv"   # input IPA name <TAB> name inside the TO_TAG release (used for ashte.json)
+mkdir -p "$WORK/plists"
+MAP="$WORK/map.tsv"
 : > "$MAP"
 
-for ipa in "$WORK"/in/*.ipa; do
-  fname="$(basename "$ipa")"
-  if grep -Fxq "$fname" "$EXISTING"; then
-    echo "== Skipping (already in $TO_TAG): $fname"
-    printf '%s\t%s\n' "$fname" "$fname" >> "$MAP"
-    continue
-  fi
+process_single_ipa() {
+  local ipa="$1"
+  local fname="$(basename "$ipa")"
+  local idx="$2"
+
   echo "=========================================="
   echo "== Processing: $fname"
-  T="$WORK/tmp"
+  local T="$WORK/tmp"
   rm -rf "$T"
   mkdir -p "$T"
-  unzip -q "$ipa" -d "$T"
-  APP="$(ls -d "$T"/Payload/*.app | head -n1)"
 
-  # 0) Build a clean output file name (game name instead of long hash names)
-  CLEAN="$(python3 - "$APP/Info.plist" "$fname" "$NEW_NAME" <<'PY'
+  if ! unzip -q "$ipa" -d "$T"; then
+    echo "  !! Failed to unzip $fname, skipping..."
+    rm -f "$ipa"
+    return 0
+  fi
+
+  local APP="$(ls -d "$T"/Payload/*.app 2>/dev/null | head -n1 || true)"
+  if [[ -z "$APP" || ! -f "$APP/Info.plist" ]]; then
+    echo "  !! Invalid IPA structure in $fname, skipping..."
+    rm -rf "$T" "$ipa"
+    return 0
+  fi
+
+  local CLEAN="$(python3 - "$APP/Info.plist" "$fname" "$NEW_NAME" <<'PY'
 import plistlib, sys, re
 path, fname, new_name = sys.argv[1:4]
 n = ''
@@ -1452,14 +1317,16 @@ print(n + '.ipa')
 PY
 )"
   echo "== Output name: $CLEAN"
-  if grep -Fxq "$CLEAN" "$EXISTING"; then
+
+  if [[ "$SKIP_EXISTING" == "true" ]] && grep -Fxq "$CLEAN" "$EXISTING"; then
     echo "== Skipping (already in $TO_TAG): $CLEAN"
-    printf '%s\t%s\n' "$fname" "$CLEAN" >> "$MAP"
-    continue
+    cp "$APP/Info.plist" "$WORK/plists/${idx}.plist"
+    printf '%s\t%s\t%s\n' "$fname" "$CLEAN" "$WORK/plists/${idx}.plist" >> "$MAP"
+    rm -rf "$T" "$ipa"
+    return 0
   fi
 
-  # 1) App name: "<real game name> - ashtemobile" (found from the page / App Store), or the custom name typed
-  APPDISP="$(WORK="$WORK" REPO="$REPO" TO_TAG="$TO_TAG" NEW_NAME="$NEW_NAME" PAGE_LINK="${IPA_LINK:+$PAGE_LINK}" \
+  local APPDISP="$(WORK="$WORK" REPO="$REPO" TO_TAG="$TO_TAG" NEW_NAME="$NEW_NAME" PAGE_LINK="${IPA_LINK:+$PAGE_LINK}" \
     python3 "$WORK/make_source.py" --name "$APP/Info.plist" 2>/dev/null || true)"
   if [[ -n "$APPDISP" ]]; then
     echo "== App name: $APPDISP"
@@ -1477,7 +1344,8 @@ with open(path, 'wb') as f:
 PY
   fi
 
-  # 2) Patch embedded base64 icons & plain text titles inside ANY dylib or framework binary
+  cp "$APP/Info.plist" "$WORK/plists/${idx}.plist"
+
   python3 - "$APP" "$MENU_ICON" "$MENU_TITLE" <<'PY'
 import sys, os, re, io, base64, struct, zlib
 from PIL import Image
@@ -1525,7 +1393,6 @@ def make_png(target, w, h):
 
 rep20 = title.encode('utf-8')[:20].ljust(20, b' ')
 
-# Same-length replacement so Mach-O offsets never move (UTF-8 and UTF-16LE variants)
 def same_len(old_str, new_title, enc):
     o = old_str.encode(enc)
     unit = 2 if enc == 'utf-16-le' else 1
@@ -1578,12 +1445,10 @@ for root, _, names in os.walk(app):
             print(f"  Binary-patched {patched} item(s) in {os.path.relpath(p, app)}")
 PY
 
-  # 3) Place libashte.dylib inside Frameworks/ so ESign/Scarlet always signs it properly
   mkdir -p "$APP/Frameworks"
   cp "$WORK/libashte.dylib" "$APP/Frameworks/libashte.dylib"
   resize "$MENU_ICON" 120 120 "$APP/ashte_menu_icon.png"
 
-  # 4) Inject @executable_path/Frameworks/libashte.dylib into all slices of mod dylibs & main executable
   python3 - "$APP" <<'PY'
 import os, sys, plistlib, lief
 
@@ -1618,33 +1483,115 @@ for t in targets:
         print(f"  Skipped {rel}: {e}")
 PY
 
-  # 5) Re-pack IPA with the clean name
   (cd "$T" && zip -qry "$WORK/out/$CLEAN" Payload)
-  printf '%s\t%s\n' "$fname" "$CLEAN" >> "$MAP"
-done
+  echo "== Uploading $CLEAN to $TO_TAG..."
+  if gh release upload "$TO_TAG" "$WORK/out/$CLEAN" -R "$REPO" --clobber; then
+    printf '%s\t%s\t%s\n' "$fname" "$CLEAN" "$WORK/plists/${idx}.plist" >> "$MAP"
+    echo "== Uploaded & cleaned up: $CLEAN"
+  else
+    echo "  !! Upload failed for $CLEAN"
+  fi
 
-echo "== Uploading all rebranded IPAs to $TO_TAG"
-gh release view "$TO_TAG" -R "$REPO" >/dev/null 2>&1 || \
-  gh release create "$TO_TAG" -R "$REPO" -t "$TO_TAG" -n "Rebranded IPAs"
-shopt -s nullglob
-OUT_FILES=("$WORK"/out/*.ipa)
-if [[ ${#OUT_FILES[@]} -eq 0 ]]; then
-  echo "Nothing new to upload."
+  # Free disk immediately before next game
+  rm -rf "$T" "$ipa" "$WORK/out/$CLEAN"
+}
+
+download_direct() {
+  local url="$1"
+  local hdr="$WORK/dl_headers.txt" tmp="$WORK/dl_file.bin"
+  rm -f "$hdr" "$tmp"
+  url="$(python3 - "$url" <<'PYN'
+import sys, re
+u = sys.argv[1].strip()
+if 'dropbox.com' in u:
+    if re.search(r'([?&])dl=0', u):
+        u = re.sub(r'([?&])dl=0', r'\1dl=1', u)
+    elif 'dl=1' not in u:
+        u += ('&' if '?' in u else '?') + 'dl=1'
+m = re.search(r'drive\.google\.com/file/d/([A-Za-z0-9_-]+)', u) or re.search(r'drive\.google\.com/.*[?&]id=([A-Za-z0-9_-]+)', u)
+if m:
+    u = 'https://drive.usercontent.google.com/download?id=%s&export=download&confirm=t' % m.group(1)
+print(u)
+PYN
+)"
+  echo "== Downloading: $url"
+  curl -L --fail --retry 3 --connect-timeout 30 -A "Mozilla/5.0" -D "$hdr" -o "$tmp" "$url"
+  local name
+  name="$(python3 - "$hdr" "$url" <<'PYN'
+import sys, re, urllib.parse as up
+hdr, url = sys.argv[1], sys.argv[2]
+name = ''
+try:
+    txt = open(hdr, encoding='latin-1').read()
+    ms = re.findall(r"(?im)^content-disposition:.*$", txt)
+    if ms:
+        m = re.search(r"filename\*=(?:UTF-8'')?([^;\r\n]+)", ms[-1], re.I) or re.search(r'filename="?([^";\r\n]+)"?', ms[-1], re.I)
+        if m:
+            name = up.unquote(m.group(1).strip().strip('"'))
+except Exception:
+    pass
+if not name:
+    path = up.unquote(up.urlparse(url).path)
+    name = path.rstrip('/').split('/')[-1]
+name = re.sub(r'[^A-Za-z0-9._-]+', '_', name).strip('._') or 'app'
+if not name.lower().endswith('.ipa'):
+    name += '.ipa'
+print(name)
+PYN
+)"
+  if ! python3 - "$tmp" <<'PYN'
+import sys, zipfile
+try:
+    z = zipfile.ZipFile(sys.argv[1])
+    ok = any(n.startswith('Payload/') and n.endswith('.app/Info.plist') for n in z.namelist())
+except Exception:
+    ok = False
+sys.exit(0 if ok else 1)
+PYN
+  then
+    echo "ERROR: the link did not give a real IPA file."
+    exit 1
+  fi
+  mv "$tmp" "$WORK/in/$name"
+  process_single_ipa "$WORK/in/$name" "1"
+}
+
+if [[ -n "$DIRECT_URL" ]]; then
+  download_direct "$DIRECT_URL"
+elif [[ -n "$LINK_FILE" ]]; then
+  if gh release download "$FROM_TAG" -R "${SRC_REPO:-$REPO}" -p "$LINK_FILE" -D "$WORK/in"; then
+    process_single_ipa "$WORK/in/$LINK_FILE" "1"
+  else
+    download_direct "$IPA_LINK"
+  fi
 else
-  gh release upload "$TO_TAG" "${OUT_FILES[@]}" -R "$REPO" --clobber
+  echo "== Fetching asset list from $FROM_TAG..."
+  mapfile -t ASSETS < <(gh release view "$FROM_TAG" -R "${SRC_REPO:-$REPO}" --json assets -q '.assets[].name' | grep -i '\.ipa$' || true)
+  IDX=0
+  for asset in "${ASSETS[@]}"; do
+    IDX=$((IDX + 1))
+    if [[ "$GAME" != "all" && "$asset" != *"$GAME"* ]]; then
+      continue
+    fi
+    if [[ "$SKIP_EXISTING" == "true" ]] && grep -Fxq "$asset" "$EXISTING"; then
+      echo "== Skipping download (already in $TO_TAG): $asset"
+      continue
+    fi
+    echo "== Downloading [$IDX/${#ASSETS[@]}]: $asset"
+    if gh release download "$FROM_TAG" -R "${SRC_REPO:-$REPO}" -p "$asset" -D "$WORK/in"; then
+      process_single_ipa "$WORK/in/$asset" "$IDX"
+    else
+      echo "  !! Failed to download $asset, skipping..."
+    fi
+  done
 fi
 
-# ---------------------------------------------------------------
-# Build / update ashte.json (AltStore-style source) + img/ + imgg/
-# ---------------------------------------------------------------
 gh release view "$TO_TAG" -R "$REPO" --json assets > "$WORK/assets.json" 2>/dev/null \
   || echo '{"assets":[]}' > "$WORK/assets.json"
 
-
 echo "== Building ashte.json"
 WORK="$WORK" REPO="$REPO" TO_TAG="$TO_TAG" BRANCH="${BRANCH:-main}" PAGE_LINK="${IPA_LINK:+$PAGE_LINK}" NEW_NAME="$NEW_NAME" SOURCE_FILE="${SOURCE_FILE:-ashte.json}" \
-  python3 "$WORK/make_source.py" || echo "WARNING: ashte.json step failed (IPAs were uploaded normally)"
-[[ -f "${SOURCE_FILE:-ashte.json}" ]] || echo "WARNING: ashte.json was NOT created - read the lines above (== Building ashte.json)"
+  python3 "$WORK/make_source.py" || echo "WARNING: ashte.json step failed"
 
-rm -rf "$WORK/tmp"
+rm -rf "$WORK"
 echo "Done."
