@@ -1,0 +1,76 @@
+name: Build and Inject AshteMobile IPA
+
+on:
+  workflow_dispatch:
+    inputs:
+      ipa_url:
+        description: 'لینکی ڕاستەوخۆی فایلە IPAـەکە'
+        required: true
+
+jobs:
+  build-ipa:
+    runs-on: macos-latest
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Compile AlertAshte.dylib
+        run: |
+          clang -arch arm64 -isysroot $(xcrun --sdk iphoneos --show-sdk-path) \
+          -miphoneos-version-min=14.0 -framework UIKit -framework Foundation \
+          -dynamiclib AlertAshte.m -o AlertAshte.dylib
+
+      - name: Download Modern ARM64 Substrate (ElleKit)
+        run: |
+          curl -L "https://github.com/evelyneee/ellekit/releases/latest/download/ellekit.deb" -o ellekit.deb || true
+          # ئەگەر فایلێکی libsubstrate.dylibـی arm64 لە ڕیپۆزیتۆری هەبێت بەکاری دەهێنێت، ئەگەرنا لە سەرچاوە دەرهێنراوەکە دایدەنێت
+          if [ ! -f "libsubstrate.dylib" ] || file libsubstrate.dylib | grep -q "armv7"; then
+            rm -f libsubstrate.dylib
+            curl -L "https://raw.githubusercontent.com/opa334/TrollStore/main/Shared/libsubstrate.dylib" -o libsubstrate.dylib || true
+          fi
+
+      - name: Patch Dylibs with Python LIEF
+        run: |
+          pip3 install lief
+          python3 fix_dylibs.py
+
+      - name: Install insert_dylib
+        run: |
+          git clone https://github.com/tyilo/insert_dylib.git
+          cd insert_dylib && clang -O3 insert_dylib/main.c -o /usr/local/bin/insert_dylib
+
+      - name: Download and Extract IPA
+        run: |
+          curl -L "${{ github.event.inputs.ipa_url }}" -o input.ipa
+          unzip -q input.ipa -d extracted
+
+      - name: Inject Dylibs and Logo into App
+        run: |
+          APP_PATH=$(find extracted/Payload -name "*.app" -maxdepth 1)
+          mkdir -p "$APP_PATH/Frameworks"
+
+          for dylib in libsubstrate.dylib Julb.dylib IGCheck0ver.dylib AlertAshte.dylib; do
+            if [ -f "$dylib" ]; then
+              cp "$dylib" "$APP_PATH/Frameworks/"
+              EXEC_NAME=$(defaults read "$(pwd)/$APP_PATH/Info.plist" CFBundleExecutable)
+              insert_dylib --inplace --all-yes "@executable_path/Frameworks/$dylib" "$APP_PATH/$EXEC_NAME"
+            fi
+          done
+
+          # زیادکردنی لۆگۆ ئەگەر لە ڕیپۆزیتۆری هەبێت بە ناوی ashte_logo.png
+          if [ -f "ashte_logo.png" ]; then
+            cp ashte_logo.png "$APP_PATH/"
+          fi
+
+          # لابردنی واژۆی کۆن بۆ ئەوەی ئامادە بێت بۆ ساینکردن لەسەر سێرڤەرەکەت
+          rm -rf "$APP_PATH/_CodeSignature"
+
+          cd extracted
+          zip -qr ../AshteMobile_Injected.ipa Payload
+
+      - name: Upload Final IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: AshteMobile-IPA
+          path: AshteMobile_Injected.ipa
