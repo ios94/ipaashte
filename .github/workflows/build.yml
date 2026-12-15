@@ -6,6 +6,14 @@ on:
       ipa_url:
         description: 'لینکی ڕاستەوخۆی فایلە IPAـەکە'
         required: true
+      menu_title:
+        description: 'ناوی ناو مێنووەکە'
+        required: false
+        default: 'AshteMobile'
+      menu_color:
+        description: 'کۆدی ڕەنگی مێنوو (Hex)'
+        required: false
+        default: '1E64E8'
 
 jobs:
   build-ipa:
@@ -21,10 +29,8 @@ jobs:
           -miphoneos-version-min=14.0 -framework UIKit -framework Foundation \
           -dynamiclib AlertAshte.m -o AlertAshte.dylib
 
-      - name: Download Modern ARM64 Substrate (ElleKit)
+      - name: Check ARM64 Substrate
         run: |
-          curl -L "https://github.com/evelyneee/ellekit/releases/latest/download/ellekit.deb" -o ellekit.deb || true
-          # ئەگەر فایلێکی libsubstrate.dylibـی arm64 لە ڕیپۆزیتۆری هەبێت بەکاری دەهێنێت، ئەگەرنا لە سەرچاوە دەرهێنراوەکە دایدەنێت
           if [ ! -f "libsubstrate.dylib" ] || file libsubstrate.dylib | grep -q "armv7"; then
             rm -f libsubstrate.dylib
             curl -L "https://raw.githubusercontent.com/opa334/TrollStore/main/Shared/libsubstrate.dylib" -o libsubstrate.dylib || true
@@ -32,7 +38,7 @@ jobs:
 
       - name: Patch Dylibs with Python LIEF
         run: |
-          pip3 install lief
+          pip3 install lief pillow
           python3 fix_dylibs.py
 
       - name: Install insert_dylib
@@ -45,25 +51,50 @@ jobs:
           curl -L "${{ github.event.inputs.ipa_url }}" -o input.ipa
           unzip -q input.ipa -d extracted
 
-      - name: Inject Dylibs and Logo into App
+      - name: Inject Dylibs, Logo and Rebrand Menu
         run: |
           APP_PATH=$(find extracted/Payload -name "*.app" -maxdepth 1)
           mkdir -p "$APP_PATH/Frameworks"
+          EXEC_NAME=$(defaults read "$(pwd)/$APP_PATH/Info.plist" CFBundleExecutable)
 
-          for dylib in libsubstrate.dylib Julb.dylib IGCheck0ver.dylib AlertAshte.dylib; do
+          # ١. زیادکردنی هەموو فایلە Dylibـەکان بە ناوی نوێوە (IGashtemobile.dylib)
+          for dylib in libsubstrate.dylib IGashtemobile.dylib IGCheck0ver.dylib AlertAshte.dylib; do
             if [ -f "$dylib" ]; then
               cp "$dylib" "$APP_PATH/Frameworks/"
-              EXEC_NAME=$(defaults read "$(pwd)/$APP_PATH/Info.plist" CFBundleExecutable)
               insert_dylib --inplace --all-yes "@executable_path/Frameworks/$dylib" "$APP_PATH/$EXEC_NAME"
             fi
           done
 
-          # زیادکردنی لۆگۆ ئەگەر لە ڕیپۆزیتۆری هەبێت بە ناوی ashte_logo.png
+          # ٢. زیادکردنی لۆگۆی پۆپ-ئەپ و ئایکۆنی مێنوو
           if [ -f "ashte_logo.png" ]; then
             cp ashte_logo.png "$APP_PATH/"
           fi
+          if [ -f "menu_icon.png" ]; then
+            cp menu_icon.png "$APP_PATH/ashte_menu_icon.png"
+          elif [ -f "ashte_logo.png" ]; then
+            cp ashte_logo.png "$APP_PATH/ashte_menu_icon.png"
+          fi
 
-          # لابردنی واژۆی کۆن بۆ ئەوەی ئامادە بێت بۆ ساینکردن لەسەر سێرڤەرەکەت
+          # ٣. گۆڕینی ناو و لۆگۆی ناو IGashtemobile.dylib بۆ AshteMobile
+          python3 - "$APP_PATH" "${{ github.event.inputs.menu_title }}" <<'PY'
+          import sys, os
+          app, title = sys.argv[1], sys.argv[2]
+          rep20 = title.encode('utf-8')[:20].ljust(20, b' ')
+          for root, _, names in os.walk(app):
+              for n in names:
+                  if n.endswith(".dylib"):
+                      p = os.path.join(root, n)
+                      with open(p, 'rb') as f:
+                          data = f.read()
+                      new = data
+                      for pat in (b"Made for iOSGods.com", b"made for iosgods.com"):
+                          new = new.replace(pat, rep20)
+                      if new != data:
+                          with open(p, 'wb') as f:
+                              f.write(new)
+          PY
+
+          # لابردنی واژۆی کۆن بۆ ئامادەکردن بۆ Sign
           rm -rf "$APP_PATH/_CodeSignature"
 
           cd extracted
