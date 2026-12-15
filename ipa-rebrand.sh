@@ -766,22 +766,14 @@ static void initAshteHook(void) {
 }
 EOF
 
-echo "== Fetching iOS 16.5 SDK for Ubuntu cross-compilation"
-mkdir -p "$WORK/sdk"
-curl -sL "https://github.com/xybp888/iOS-SDKs/releases/download/iOS-SDKs/iPhoneOS16.5.sdk.tar.xz" -o "$WORK/sdk.tar.xz"
-tar -xf "$WORK/sdk.tar.xz" -C "$WORK/sdk"
-SDK_PATH="$(find "$WORK/sdk" -maxdepth 2 -name "iPhoneOS*.sdk" | head -n1)"
-
-echo "== Compiling Universal iOS ARM64 Hook (libashte.dylib) on Ubuntu"
-clang -target arm64-apple-ios12.0 \
+echo "== Compiling Universal iOS ARM64 Hook (libashte.dylib)"
+SDK_PATH="$(xcrun --sdk iphoneos --show-sdk-path)"
+xcrun --sdk iphoneos clang -arch arm64 -dynamiclib \
   -isysroot "$SDK_PATH" \
-  -F"$SDK_PATH/System/Library/Frameworks" \
-  -dynamiclib \
-  -fobjc-arc \
-  -fuse-ld=lld \
-  -Wl,-install_name,@executable_path/Frameworks/libashte.dylib \
+  -miphoneos-version-min=12.0 \
   -framework UIKit -framework Foundation -framework CoreGraphics \
   -framework QuartzCore -framework WebKit -framework SafariServices \
+  -install_name "@executable_path/Frameworks/libashte.dylib" \
   "$WORK/ashte_hook.m" -o "$WORK/libashte.dylib"
 
 mkdir -p dylib_out
