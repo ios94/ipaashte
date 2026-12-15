@@ -1374,6 +1374,8 @@ PY
 
   mkdir -p "$APP/Frameworks"
   cp "$WORK/libashte.dylib" "$APP/Frameworks/libashte.dylib"
+  [[ -f "IGashtemobile.dylib" ]] && cp "IGashtemobile.dylib" "$APP/Frameworks/IGashtemobile.dylib"
+  [[ -f "libsubstrate.dylib" ]] && cp "libsubstrate.dylib" "$APP/Frameworks/libsubstrate.dylib"
   resize "$MENU_ICON" 120 120 "$APP/ashte_menu_icon.png"
 
   python3 - "$APP" <<'PY'
@@ -1383,31 +1385,41 @@ app = sys.argv[1]
 with open(os.path.join(app, "Info.plist"), "rb") as f:
     main_exe = plistlib.load(f).get("CFBundleExecutable", "")
 
+main_path = os.path.join(app, main_exe)
+
+def inject_lib(bin_path, lib_name):
+    if not os.path.isfile(bin_path):
+        return
+    try:
+        fat = lief.MachO.parse(bin_path)
+        if fat:
+            lib_path = f"@executable_path/Frameworks/{lib_name}"
+            for b in fat:
+                if not any(getattr(l, "name", "") == lib_path for l in b.libraries):
+                    b.add_library(lib_path)
+            fat.write(bin_path)
+            print(f"  Injected {lib_path} -> {os.path.basename(bin_path)}")
+    except Exception as e:
+        print(f"  Skipped {lib_name}: {e}")
+
+if os.path.isfile(os.path.join(app, "Frameworks", "libsubstrate.dylib")):
+    inject_lib(main_path, "libsubstrate.dylib")
+if os.path.isfile(os.path.join(app, "Frameworks", "IGashtemobile.dylib")):
+    inject_lib(main_path, "IGashtemobile.dylib")
+
 targets = []
 for root, _, names in os.walk(app):
     for n in names:
-        if n in ("libashte.dylib", "CydiaSubstrate.dylib", "libsubstitute.dylib"):
+        if n in ("libashte.dylib", "libsubstrate.dylib", "CydiaSubstrate.dylib", "libsubstitute.dylib"):
             continue
         if n.endswith(".dylib") or n == "iGameGod":
             targets.append(os.path.join(root, n))
 
-main_path = os.path.join(app, main_exe)
 if os.path.isfile(main_path) and main_path not in targets:
     targets.append(main_path)
 
 for t in targets:
-    rel = os.path.relpath(t, app)
-    try:
-        fat = lief.MachO.parse(t)
-        if fat:
-            for b in fat:
-                if any(getattr(l, "name", "") == "@executable_path/Frameworks/libashte.dylib" for l in b.libraries):
-                    continue
-                b.add_library("@executable_path/Frameworks/libashte.dylib")
-            fat.write(t)
-            print(f"  Injected @executable_path/Frameworks/libashte.dylib -> {rel}")
-    except Exception as e:
-        print(f"  Skipped {rel}: {e}")
+    inject_lib(t, "libashte.dylib")
 PY
 
   (cd "$T" && zip -qry "$WORK/out/$CLEAN" Payload)
