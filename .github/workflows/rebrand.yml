@@ -1,4 +1,4 @@
-name: Rebrand IPA
+name: Build libashte.dylib
 
 on:
   workflow_dispatch:
@@ -7,77 +7,227 @@ on:
         description: "Mod menu title"
         required: true
         default: "AshteMobile"
-      from_tag:
-        description: "Release to download IPAs from"
-        required: true
-        default: "V.1"
-      to_tag:
-        description: "Release to upload new IPAs to"
-        required: true
-        default: "V.5"
       menu_color_hex:
-        description: "New menu color in HEX (Blue default: 1E64E8)"
+        description: "Menu color in HEX"
         required: true
         default: "1E64E8"
       menu_modern:
-        description: "Modern rounded menu look"
+        description: "Modern rounded menu"
         type: choice
         options:
           - "true"
           - "false"
         default: "true"
-      ipa_link:
-        description: "Optional: direct link of ONE IPA (Empty = all IPAs from from_tag)"
-        required: false
-        default: ""
-      page_link:
-        description: "Optional: App Store or app page link"
-        required: false
-        default: ""
+      to_tag:
+        description: "Release tag to upload dylib"
+        required: true
+        default: "V.5"
 
 permissions:
   contents: write
 
 jobs:
-  rebrand:
-    runs-on: ubuntu-latest
-    timeout-minutes: 60
+  build-dylib:
+    runs-on: macos-15
+    timeout-minutes: 30
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Install Pillow & LIEF
-        run: pip3 install --break-system-packages --quiet pillow lief || pip3 install --quiet pillow lief
-
-      - name: Run script
+      - name: Compile libashte.dylib
         env:
-          GH_TOKEN: ${{ github.token }}
-          REPO: ${{ github.repository }}
-          BRANCH: ${{ github.ref_name }}
-          FROM_TAG: ${{ inputs.from_tag }}
-          TO_TAG: ${{ inputs.to_tag }}
-          NEW_LOGO: logo.png
-          MENU_ICON: menu_icon.png
           MENU_TITLE: ${{ inputs.menu_title }}
           MENU_COLOR_HEX: ${{ inputs.menu_color_hex }}
           MENU_MODERN: ${{ inputs.menu_modern }}
-          IPA_LINK: ${{ inputs.ipa_link }}
-          PAGE_LINK: ${{ inputs.page_link }}
+          TELEGRAM_URL: "https://t.me/ashtemobile"
         run: |
-          bash ./ipa-rebrand.sh
+          if [ "${MENU_MODERN}" = "true" ]; then MODERN_FLAG=1; else MODERN_FLAG=0; fi
+          read -r R_FLT G_FLT B_FLT HR_FLT HG_FLT HB_FLT < <(python3 - "$MENU_COLOR_HEX" <<'PY'
+          import sys
+          h = sys.argv[1].lstrip('#').strip()
+          if len(h) != 6: h = "1E64E8"
+          r, g, b = int(h[0:2], 16)/255.0, int(h[2:4], 16)/255.0, int(h[4:6], 16)/255.0
+          print(f"{r:.4f} {g:.4f} {b:.4f} {r*0.75:.4f} {g*0.75:.4f} {b*0.75:.4f}")
+          PY
+          )
 
-      - name: Commit ashte.json, img and imgg
+          cat > ashte_hook.m <<EOF
+          #import <UIKit/UIKit.h>
+          #import <WebKit/WebKit.h>
+          #import <SafariServices/SafariServices.h>
+          #import <objc/runtime.h>
+
+          static NSString *const kNewTitle = @"${MENU_TITLE}";
+          static const BOOL kAshteModern = ${MODERN_FLAG};
+          static NSString *const kTelegramURL = @"${TELEGRAM_URL}";
+          static NSHashTable<UIWindow *> *gKnownWindows = nil;
+
+          static UIImage *getCustomMenuIcon(void) {
+              static UIImage *cachedIcon = nil;
+              static dispatch_once_t onceToken;
+              dispatch_once(&onceToken, ^{
+                  NSString *p = [[NSBundle mainBundle] pathForResource:@"ashte_menu_icon" ofType:@"png"];
+                  if (p) cachedIcon = [UIImage imageWithContentsOfFile:p];
+              });
+              return cachedIcon;
+          }
+
+          static BOOL isMenuRed(UIColor *color, BOOL *isDarkHeader) {
+              if (!color) return NO;
+              CGFloat r = 0, g = 0, b = 0, a = 0;
+              if ([color getRed:&r green:&g blue:&b alpha:&a]) {
+                  if (r > 0.58 && g < 0.40 && b < 0.40 && a > 0.15) {
+                      if (isDarkHeader) *isDarkHeader = (r < 0.82);
+                      return YES;
+                  }
+              }
+              return NO;
+          }
+
+          static NSString *extractViewText(UIView *view) {
+              if (!view) return nil;
+              NSMutableString *out = [NSMutableString string];
+              if ([view isKindOfClass:[UILabel class]]) {
+                  UILabel *lbl = (UILabel *)view;
+                  if (lbl.text) [out appendFormat:@"%@ ", lbl.text];
+                  if (lbl.attributedText.string) [out appendFormat:@"%@ ", lbl.attributedText.string];
+              } else if ([view isKindOfClass:[UIButton class]]) {
+                  UIButton *btn = (UIButton *)view;
+                  NSString *t1 = [btn titleForState:UIControlStateNormal];
+                  NSString *t2 = btn.titleLabel.text;
+                  if (t1) [out appendFormat:@"%@ ", t1];
+                  if (t2) [out appendFormat:@"%@ ", t2];
+              }
+              return out.length > 0 ? out : nil;
+          }
+
+          static BOOL containsVipKeywords(NSString *s) {
+              if (!s || s.length == 0) return NO;
+              for (NSString *k in @[@"Join the ViP", @"Unlimited Feature Access", @"Priority Requests", @"Maybe Later", @"Join Now!", @"iOSGods Apps"]) {
+                  if ([s rangeOfString:k options:NSCaseInsensitiveSearch].location != NSNotFound) return YES;
+              }
+              return NO;
+          }
+
+          static void openTelegramChannel(void) {
+              NSURL *url = [NSURL URLWithString:kTelegramURL];
+              if (!url) return;
+              dispatch_async(dispatch_get_main_queue(), ^{
+                  [[UIApplication sharedApplication] openURL:url options:@{} completionHandler:nil];
+              });
+          }
+
+          static void (*orig_openURL_opts)(id, SEL, NSURL *, NSDictionary *, void (^)(BOOL)) = NULL;
+          static void hooked_openURL_opts(id self, SEL _cmd, NSURL *url, NSDictionary *options, void (^completion)(BOOL)) {
+              NSString *s = url.absoluteString.lowercaseString ?: @"";
+              if ([s containsString:@"iosgods"] || [s containsString:@"twitter"] || [s containsString:@"x.com"]) {
+                  url = [NSURL URLWithString:kTelegramURL];
+              }
+              orig_openURL_opts(self, _cmd, url, options, completion);
+          }
+
+          static void (*orig_presentVC)(id, SEL, UIViewController *, BOOL, void (^)(void)) = NULL;
+          static void hooked_presentVC(id self, SEL _cmd, UIViewController *vcToPresent, BOOL flag, void (^completion)(void)) {
+              if (!vcToPresent) { orig_presentVC(self, _cmd, vcToPresent, flag, completion); return; }
+              NSString *vcClass = NSStringFromClass([vcToPresent class]).lowercaseString ?: @"";
+              if ([vcClass containsString:@"vip"] || [vcClass containsString:@"paywall"]) {
+                  if (completion) completion();
+                  return;
+              }
+              if ([vcToPresent isKindOfClass:[UIAlertController class]]) {
+                  UIAlertController *alert = (UIAlertController *)vcToPresent;
+                  NSString *t = alert.title ?: @"", *m = alert.message ?: @"";
+                  if (([t rangeOfString:@"iOSGods" options:NSCaseInsensitiveSearch].location != NSNotFound ||
+                       [m rangeOfString:@"iOSGods" options:NSCaseInsensitiveSearch].location != NSNotFound) && vcToPresent.view.tag != 887766) {
+                      UIAlertController *cleanAlert = [UIAlertController alertControllerWithTitle:kNewTitle message:nil preferredStyle:UIAlertControllerStyleAlert];
+                      cleanAlert.view.tag = 887766;
+                      [cleanAlert addAction:[UIAlertAction actionWithTitle:@"Telegram" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) { openTelegramChannel(); }]];
+                      [cleanAlert addAction:[UIAlertAction actionWithTitle:@"Dismiss" style:UIAlertActionStyleCancel handler:nil]];
+                      orig_presentVC(self, _cmd, cleanAlert, flag, completion);
+                      return;
+                  }
+              }
+              orig_presentVC(self, _cmd, vcToPresent, flag, completion);
+          }
+
+          static void scrubViewHierarchy(UIView *view) {
+              if (!view || view.hidden) return;
+              if (containsVipKeywords(extractViewText(view))) {
+                  view.hidden = YES; view.alpha = 0.0; return;
+              }
+              BOOL isHeader = NO;
+              if (isMenuRed(view.backgroundColor, &isHeader)) {
+                  CGFloat alpha = CGColorGetAlpha(view.backgroundColor.CGColor);
+                  view.backgroundColor = isHeader ? [UIColor colorWithRed:${HR_FLT} green:${HG_FLT} blue:${HB_FLT} alpha:alpha]
+                                                  : [UIColor colorWithRed:${R_FLT} green:${G_FLT} blue:${B_FLT} alpha:alpha];
+              }
+              if ([view isKindOfClass:[UILabel class]]) {
+                  UILabel *lbl = (UILabel *)view;
+                  NSString *txt = lbl.text;
+                  if (txt && ([txt rangeOfString:@"iOSGods" options:NSCaseInsensitiveSearch].location != NSNotFound ||
+                              [txt rangeOfString:@"Check0ver" options:NSCaseInsensitiveSearch].location != NSNotFound)) {
+                      lbl.text = kNewTitle;
+                  }
+              }
+              UIImage *customImg = getCustomMenuIcon();
+              if (customImg && view.tag != 994411) {
+                  CGSize sz = view.bounds.size;
+                  if (sz.width >= 28 && sz.width <= 95 && sz.height >= 28 && sz.height <= 95 && fabs(sz.width - sz.height) <= 15 && view.superview && view.window) {
+                      if ([view isKindOfClass:[UIImageView class]] && ((UIImageView *)view).image) {
+                          ((UIImageView *)view).image = customImg;
+                          ((UIImageView *)view).contentMode = UIViewContentModeScaleAspectFit;
+                          view.tag = 994411;
+                      } else if ([view isKindOfClass:[UIButton class]] && [((UIButton *)view) imageForState:UIControlStateNormal]) {
+                          [((UIButton *)view) setImage:customImg forState:UIControlStateNormal];
+                          view.tag = 994411;
+                      }
+                  }
+              }
+              for (UIView *sub in [view.subviews copy]) scrubViewHierarchy(sub);
+          }
+
+          __attribute__((constructor))
+          static void initAshteHook(void) {
+              static dispatch_once_t onceToken;
+              dispatch_once(&onceToken, ^{
+                  Method mPres = class_getInstanceMethod([UIViewController class], @selector(presentViewController:animated:completion:));
+                  if (mPres) { orig_presentVC = (void *)method_getImplementation(mPres); method_setImplementation(mPres, (IMP)hooked_presentVC); }
+                  Method mOpenOpts = class_getInstanceMethod([UIApplication class], @selector(openURL:options:completionHandler:));
+                  if (mOpenOpts) { orig_openURL_opts = (void *)method_getImplementation(mOpenOpts); method_setImplementation(mOpenOpts, (IMP)hooked_openURL_opts); }
+                  dispatch_async(dispatch_get_main_queue(), ^{
+                      [NSTimer scheduledTimerWithTimeInterval:0.15 repeats:YES block:^(NSTimer *timer) {
+                          for (UIWindow *win in [UIApplication sharedApplication].windows) scrubViewHierarchy(win);
+                      }];
+                  });
+              });
+          }
+          EOF
+
+          SDK_PATH="$(xcrun --sdk iphoneos --show-sdk-path)"
+          xcrun --sdk iphoneos clang -arch arm64 -dynamiclib \
+            -isysroot "$SDK_PATH" \
+            -miphoneos-version-min=12.0 \
+            -framework UIKit -framework Foundation -framework CoreGraphics \
+            -framework QuartzCore -framework WebKit -framework SafariServices \
+            -install_name "@executable_path/Frameworks/libashte.dylib" \
+            ashte_hook.m -o libashte.dylib
+
+      - name: Upload libashte.dylib as Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: libashte-dylib
+          path: libashte.dylib
+
+      - name: Upload to Release & Repo
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TO_TAG: ${{ inputs.to_tag }}
         run: |
-          mkdir -p img imgg
+          gh release view "$TO_TAG" >/dev/null 2>&1 || gh release create "$TO_TAG" -t "$TO_TAG" -n "Rebranded IPAs"
+          gh release upload "$TO_TAG" libashte.dylib --clobber
           git config user.name "github-actions"
           git config user.email "github-actions@users.noreply.github.com"
-          [ -f ashte.json ] && git add ashte.json
-          [ -f libashte.dylib ] && git add libashte.dylib
-          git add img imgg
-          if git diff --cached --quiet; then
-            echo "No changes to commit"
-          else
-            git commit -m "Update ashte.json & assets"
-            git pull --rebase -X theirs || true
-            git push
-          fi
+          git add libashte.dylib
+          git commit -m "Add compiled libashte.dylib" || true
+          git pull --rebase -X theirs || true
+          git push || true
