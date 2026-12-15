@@ -23,10 +23,6 @@ on:
         description: "Modern rounded menu look (true/false)"
         required: true
         default: "true"
-      dylib_only:
-        description: "true = only build libashte.dylib and upload it (no IPAs processed)"
-        required: false
-        default: "false"
       ipa_link:
         description: "Optional: ANY direct link of ONE IPA (GitHub, Dropbox, Google Drive, any site). Empty = all IPAs from from_tag"
         required: false
@@ -41,19 +37,14 @@ permissions:
 
 jobs:
   rebrand:
-    runs-on: macos-latest
+    runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Free up disk space
-        run: |
-          rm -rf /Users/runner/Library/Developer/CoreSimulator/Volumes/* || true
-          df -h
-
       - name: Install Pillow & LIEF
-        run: pip3 install --break-system-packages --quiet pillow lief
+        run: pip3 install --quiet pillow lief
 
       - name: Run script
         env:
@@ -67,19 +58,10 @@ jobs:
           MENU_TITLE: ${{ inputs.menu_title }}
           MENU_COLOR_HEX: ${{ inputs.menu_color_hex }}
           MENU_MODERN: ${{ inputs.menu_modern }}
-          DYLIB_ONLY: ${{ inputs.dylib_only }}
           IPA_LINK: ${{ inputs.ipa_link }}
           PAGE_LINK: ${{ inputs.page_link }}
         run: |
           bash ./ipa-rebrand.sh
-
-      - name: Upload libashte.dylib as artifact
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: libashte-dylib
-          path: dylib_out/libashte.dylib
-          if-no-files-found: ignore
 
       - name: Commit ashte.json, img and imgg
         run: |
