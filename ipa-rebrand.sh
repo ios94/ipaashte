@@ -769,12 +769,18 @@ static void scrubViewHierarchy(UIView *view) {
         }
     }
 
-    // 3. Change Labels ("Made for iOSGods.com" / "Check0ver Team" -> Ashte Mod)
+    // 3. Change Labels ("Made for iOSGods.com" / "Check0ver Team" / "Ashte Mod" -> MENU_TITLE)
     if ([view isKindOfClass:[UILabel class]]) {
         UILabel *lbl = (UILabel *)view;
         NSString *txt = lbl.text ?: lbl.attributedText.string;
         if (txt) {
-            if ([txt rangeOfString:@"Check0ver" options:NSCaseInsensitiveSearch].location != NSNotFound ||
+            NSCharacterSet *wsx = [NSCharacterSet whitespaceAndNewlineCharacterSet];
+            NSString *flat = [[txt stringByTrimmingCharactersInSet:wsx] stringByReplacingOccurrencesOfString:@" " withString:@""];
+            if ([flat caseInsensitiveCompare:@"AshteMod"] == NSOrderedSame ||
+                [flat caseInsensitiveCompare:@"AshteMobile"] == NSOrderedSame) {
+                // old mod title ("Ashte Mod") -> the new title; also makes the logo swap below run
+                if (![lbl.text isEqualToString:kNewTitle]) lbl.text = kNewTitle;
+            } else if ([txt rangeOfString:@"Check0ver" options:NSCaseInsensitiveSearch].location != NSNotFound ||
                 [txt rangeOfString:@"Checkover" options:NSCaseInsensitiveSearch].location != NSNotFound) {
                 lbl.text = kNewTitle;
             } else if ([txt rangeOfString:@"Twitter" options:NSCaseInsensitiveSearch].location != NSNotFound) {
