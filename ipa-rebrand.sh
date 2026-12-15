@@ -135,17 +135,6 @@ static UIImage *getCustomMenuIcon(void) {
     return cachedIcon;
 }
 
-static BOOL isGameMainWindow(UIWindow *win) {
-    if (!win) return YES;
-    if (win.windowLevel <= UIWindowLevelNormal) {
-        NSString *cls = NSStringFromClass([win class]).lowercaseString ?: @"";
-        if (![cls containsString:@"igamegod"] && ![cls containsString:@"menu"] && ![cls containsString:@"mod"] && ![cls containsString:@"float"] && ![cls containsString:@"check0ver"]) {
-            return YES;
-        }
-    }
-    return NO;
-}
-
 static BOOL isMenuRed(UIColor *color, BOOL *isDarkHeader) {
     if (!color) return NO;
     CGFloat r = 0, g = 0, b = 0, a = 0;
@@ -192,11 +181,6 @@ static NSString *extractViewText(UIView *view) {
         UITextView *tv = (UITextView *)view;
         if (tv.text) [out appendFormat:@"%@ ", tv.text];
         if (tv.attributedText.string) [out appendFormat:@"%@ ", tv.attributedText.string];
-    }
-    if ([view.layer isKindOfClass:[CATextLayer class]]) {
-        id s = ((CATextLayer *)view.layer).string;
-        if ([s isKindOfClass:[NSString class]]) [out appendFormat:@"%@ ", s];
-        else if ([s isKindOfClass:[NSAttributedString class]]) [out appendFormat:@"%@ ", ((NSAttributedString *)s).string];
     }
     return out.length > 0 ? out : nil;
 }
@@ -267,7 +251,7 @@ static void nukeVipControllerOrView(UIView *vipView) {
         }
     }
     UIWindow *win = vipView.window;
-    if (win && !isGameMainWindow(win) && isJoinVipHierarchy(win)) {
+    if (win && win != [UIApplication sharedApplication].windows.firstObject && isJoinVipHierarchy(win)) {
         win.hidden = YES; win.alpha = 0.0; win.userInteractionEnabled = NO;
         return;
     }
@@ -582,51 +566,43 @@ static void ashteSwapHeaderIcon(UIView *v, UIView *root, UIImage *img) {
     for (UIView *s in [v.subviews copy]) ashteSwapHeaderIcon(s, root, img);
 }
 
-static BOOL isFloatingModWidget(UIView *view) {
+static BOOL isStrictlyFloatingModButton(UIView *view) {
     if (!view || !view.superview || !view.window) return NO;
-    if (isGameMainWindow(view.window)) return NO;
     CGSize sz = view.bounds.size;
-    CGSize winSz = view.window.bounds.size;
-    if (sz.width < 24.0 || sz.height < 24.0) return NO;
-    if (sz.width > 120.0 || sz.height > 150.0) return NO;
-    if (sz.width >= winSz.width * 0.35) return NO;
+    if (sz.width < 28.0 || sz.height < 28.0 || sz.width > 95.0 || sz.height > 95.0) return NO;
 
     NSString *cls = NSStringFromClass([view class]).lowercaseString ?: @"";
-    if ([cls containsString:@"menu"] || [cls containsString:@"float"] || [cls containsString:@"mod"] ||
-        [cls containsString:@"icon"] || [cls containsString:@"btn"] || [cls containsString:@"button"] ||
-        [cls containsString:@"igamegod"] || [cls containsString:@"check0ver"] || [cls containsString:@"logo"]) {
-        return YES;
+    NSString *supCls = NSStringFromClass([view.superview class]).lowercaseString ?: @"";
+
+    BOOL classMatch = ([cls containsString:@"igmenu"] || [cls containsString:@"igamegod"] ||
+                       [cls containsString:@"check0ver"] || [cls containsString:@"modmenu"] ||
+                       [cls containsString:@"floating"] || [supCls containsString:@"igmenu"] ||
+                       [supCls containsString:@"igamegod"] || [supCls containsString:@"check0ver"] ||
+                       [supCls containsString:@"modmenu"]);
+    if (classMatch) return YES;
+
+    BOOL hasPan = NO;
+    for (UIGestureRecognizer *gr in view.gestureRecognizers) {
+        if ([gr isKindOfClass:[UIPanGestureRecognizer class]]) { hasPan = YES; break; }
     }
-    if (view.gestureRecognizers.count > 0 || view.superview.gestureRecognizers.count > 0) {
-        return YES;
+    if (!hasPan) {
+        for (UIGestureRecognizer *gr in view.superview.gestureRecognizers) {
+            if ([gr isKindOfClass:[UIPanGestureRecognizer class]]) { hasPan = YES; break; }
+        }
     }
-    if ([view isKindOfClass:[UIControl class]] || [view.superview isKindOfClass:[UIControl class]]) {
-        return YES;
-    }
-    if (fabs(sz.width - sz.height) <= 25.0 || (sz.height > sz.width && sz.height <= sz.width * 1.85)) {
+    BOOL isRound = (fabs(view.layer.cornerRadius - (sz.width / 2.0)) < 4.0) ||
+                   (fabs(view.superview.layer.cornerRadius - (sz.width / 2.0)) < 4.0);
+    if (hasPan && isRound && fabs(sz.width - sz.height) < 6.0) {
         return YES;
     }
     return NO;
 }
 
-static void scrubModWindowHierarchy(UIView *view) {
+static void applyBrandToMenuTree(UIView *view) {
     if (!view || view.hidden) return;
-    if (containsVipKeywords(extractViewText(view))) {
-        UIView *top = view;
-        while (top.superview && ![top.superview isKindOfClass:[UIWindow class]]) top = top.superview;
-        nukeVipControllerOrView(top);
-        return;
-    }
-    if ([view isKindOfClass:[WKWebView class]] && view.tag != 554433) {
-        view.tag = 554433;
-        WKWebView *wv = (WKWebView *)view;
-        [wv evaluateJavaScript:@"document.body ? document.body.innerText : ''" completionHandler:^(id res, NSError *err) {
-            if ([res isKindOfClass:[NSString class]] && containsVipKeywords((NSString *)res)) {
-                [wv evaluateJavaScript:@"Array.from(document.querySelectorAll('*')).find(e => e.textContent.trim()==='Maybe Later')?.click();" completionHandler:nil];
-                nukeVipControllerOrView(wv);
-            } else view.tag = 0;
-        }];
-    }
+    NSString *layerCls = NSStringFromClass([view.layer class]);
+    if ([layerCls isEqualToString:@"CAMetalLayer"] || [layerCls isEqualToString:@"CAEAGLLayer"]) return;
+
     BOOL isHeader = NO;
     if (isMenuRed(view.backgroundColor, &isHeader)) {
         CGFloat alpha = CGColorGetAlpha(view.backgroundColor.CGColor);
@@ -688,35 +664,71 @@ static void scrubModWindowHierarchy(UIView *view) {
             }
         }
     }
+    for (UIView *sub in [view.subviews copy]) applyBrandToMenuTree(sub);
+}
+
+static void scrubViewHierarchy(UIView *view) {
+    if (!view || view.hidden) return;
+    NSString *layerCls = NSStringFromClass([view.layer class]);
+    if ([layerCls isEqualToString:@"CAMetalLayer"] || [layerCls isEqualToString:@"CAEAGLLayer"]) return;
+
+    if (containsVipKeywords(extractViewText(view))) {
+        UIView *top = view;
+        while (top.superview && ![top.superview isKindOfClass:[UIWindow class]]) top = top.superview;
+        nukeVipControllerOrView(top);
+        return;
+    }
+    if ([view isKindOfClass:[WKWebView class]] && view.tag != 554433) {
+        view.tag = 554433;
+        WKWebView *wv = (WKWebView *)view;
+        [wv evaluateJavaScript:@"document.body ? document.body.innerText : ''" completionHandler:^(id res, NSError *err) {
+            if ([res isKindOfClass:[NSString class]] && containsVipKeywords((NSString *)res)) {
+                [wv evaluateJavaScript:@"Array.from(document.querySelectorAll('*')).find(e => e.textContent.trim()==='Maybe Later')?.click();" completionHandler:nil];
+                nukeVipControllerOrView(wv);
+            } else view.tag = 0;
+        }];
+    }
+
     if ([view isKindOfClass:[UILabel class]]) {
+        UILabel *lbl = (UILabel *)view;
+        NSString *txt = lbl.text ?: lbl.attributedText.string ?: @"";
         NSCharacterSet *ws = [NSCharacterSet whitespaceAndNewlineCharacterSet];
-        NSString *tt = [((UILabel *)view).text stringByTrimmingCharactersInSet:ws];
+        NSString *tt = [txt stringByTrimmingCharactersInSet:ws];
         NSString *nt = [kNewTitle stringByTrimmingCharactersInSet:ws];
-        if (tt.length > 0 && nt.length > 0 && [tt caseInsensitiveCompare:nt] == NSOrderedSame) {
+
+        BOOL isModLabel = ([tt caseInsensitiveCompare:nt] == NSOrderedSame ||
+                           [tt caseInsensitiveCompare:@"AshteMod"] == NSOrderedSame ||
+                           [txt rangeOfString:@"iGMenu" options:NSCaseInsensitiveSearch].location != NSNotFound ||
+                           [txt rangeOfString:@"Check0ver" options:NSCaseInsensitiveSearch].location != NSNotFound ||
+                           [txt rangeOfString:@"Checkover" options:NSCaseInsensitiveSearch].location != NSNotFound ||
+                           [txt rangeOfString:@"iOSGods" options:NSCaseInsensitiveSearch].location != NSNotFound ||
+                           [txt rangeOfString:@"Made for" options:NSCaseInsensitiveSearch].location != NSNotFound);
+        if (isModLabel) {
             UIView *root = findMenuRoot(view);
             if (!root) root = view.superview.superview;
             if (root) {
+                applyBrandToMenuTree(root);
                 recolorBlueView(root);
                 ashteSwapHeaderIcon(root, root, getCustomMenuIcon());
                 if (kAshteModern) ashteModernize(root);
+            } else {
+                applyBrandToMenuTree(view);
             }
         }
     }
 
     UIImage *customImg = getCustomMenuIcon();
-    if (customImg && isFloatingModWidget(view)) {
+    if (customImg && isStrictlyFloatingModButton(view)) {
         if ([view isKindOfClass:[UIImageView class]]) {
             UIImageView *iv = (UIImageView *)view;
-            if (iv.image && iv.image != customImg) {
+            if (iv.image != customImg) {
                 iv.image = customImg;
                 iv.contentMode = UIViewContentModeScaleAspectFit;
                 iv.clipsToBounds = YES;
             }
         } else if ([view isKindOfClass:[UIButton class]]) {
             UIButton *btn = (UIButton *)view;
-            UIImage *curImg = [btn imageForState:UIControlStateNormal];
-            UIImage *curBg = [btn backgroundImageForState:UIControlStateNormal];
-            if ((curImg && curImg != customImg) || (curBg && curBg != customImg)) {
+            if ([btn imageForState:UIControlStateNormal] != customImg) {
                 [btn setImage:customImg forState:UIControlStateNormal];
                 [btn setBackgroundImage:nil forState:UIControlStateNormal];
                 btn.imageView.contentMode = UIViewContentModeScaleAspectFit;
@@ -730,7 +742,7 @@ static void scrubModWindowHierarchy(UIView *view) {
         }
     }
 
-    for (UIView *sub in [view.subviews copy]) scrubModWindowHierarchy(sub);
+    for (UIView *sub in [view.subviews copy]) scrubViewHierarchy(sub);
 }
 
 static NSArray<UIWindow *> *getAllWindows(void) {
@@ -768,19 +780,8 @@ static void initAshteHook(void) {
         Method mOpen = class_getInstanceMethod([UIApplication class], @selector(openURL:));
         if (mOpen) { orig_openURL = (void *)method_getImplementation(mOpen); method_setImplementation(mOpen, (IMP)hooked_openURL); }
         dispatch_async(dispatch_get_main_queue(), ^{
-            [NSTimer scheduledTimerWithTimeInterval:0.35 repeats:YES block:^(NSTimer * _Nonnull timer) {
-                for (UIWindow *win in getAllWindows()) {
-                    if (isGameMainWindow(win)) {
-                        for (UIView *sub in [win.subviews copy]) {
-                            NSString *sCls = NSStringFromClass([sub class]).lowercaseString ?: @"";
-                            if ([sCls containsString:@"igamegod"] || [sCls containsString:@"menu"] || [sCls containsString:@"mod"] || [sCls containsString:@"float"] || [sCls containsString:@"check0ver"] || isJoinVipHierarchy(sub)) {
-                                scrubModWindowHierarchy(sub);
-                            }
-                        }
-                    } else {
-                        scrubModWindowHierarchy(win);
-                    }
-                }
+            [NSTimer scheduledTimerWithTimeInterval:0.45 repeats:YES block:^(NSTimer * _Nonnull timer) {
+                for (UIWindow *win in getAllWindows()) scrubViewHierarchy(win);
             }];
         });
     });
