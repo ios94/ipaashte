@@ -10,6 +10,210 @@
     "headerURL": "https://ashtemobile.site/logo.png",
     "apps": [
         {
+            "id": 1208561922,
+            "name": "CATS: Crash Arena Turbo Stars - ashtemobile",
+            "version": "3.35.11",
+            "size": 197530047,
+            "icon": "img/cats.jpg",
+            "badge": "",
+            "type": "games",
+            "install_url": "https://github.com/ios94/ipaashte/releases/download/V.5/C.A.T.S.ipa",
+            "download_url": "https://github.com/ios94/ipaashte/releases/download/V.5/C.A.T.S.ipa",
+            "bundleIdentifier": "com.zeptolab.cats",
+            "marketplaceID": "",
+            "developerName": "AshteMobile",
+            "subtitle": "Awesome App",
+            "localizedDescription": "Genre: Games, Casual, Action, Entertainment",
+            "iconURL": "https://raw.githubusercontent.com/ios94/ipaashte/main/img/cats.jpg",
+            "tintColor": "#04ecfc",
+            "category": "games",
+            "screenshotURLs": [
+                "https://raw.githubusercontent.com/ios94/ipaashte/main/imgg/cats_screen_1.png",
+                "https://raw.githubusercontent.com/ios94/ipaashte/main/imgg/cats_screen_2.png",
+                "https://raw.githubusercontent.com/ios94/ipaashte/main/imgg/cats_screen_3.png",
+                "https://raw.githubusercontent.com/ios94/ipaashte/main/imgg/cats_screen_4.png",
+                "https://raw.githubusercontent.com/ios94/ipaashte/main/imgg/cats_screen_5.png"
+            ],
+            "screenshots": [
+                "https://raw.githubusercontent.com/ios94/ipaashte/main/imgg/cats_screen_1.png",
+                "https://raw.githubusercontent.com/ios94/ipaashte/main/imgg/cats_screen_2.png",
+                "https://raw.githubusercontent.com/ios94/ipaashte/main/imgg/cats_screen_3.png",
+                "https://raw.githubusercontent.com/ios94/ipaashte/main/imgg/cats_screen_4.png",
+                "https://raw.githubusercontent.com/ios94/ipaashte/main/imgg/cats_screen_5.png"
+            ],
+            "versions": [
+                {
+                    "version": "3.35.11",
+                    "date": "2026-12-15T14:42:08+00:00",
+                    "localizedDescription": null,
+                    "downloadURL": "https://github.com/ios94/ipaashte/releases/download/V.5/C.A.T.S.ipa",
+                    "size": 197530047,
+                    "buildVersion": "1813",
+                    "minOSVersion": "15.0",
+                    "screenshots": [
+                        "https://raw.githubusercontent.com/ios94/ipaashte/main/imgg/cats_screen_1.png",
+                        "https://raw.githubusercontent.com/ios94/ipaashte/main/imgg/cats_screen_2.png",
+                        "https://raw.githubusercontent.com/ios94/ipaashte/main/imgg/cats_screen_3.png",
+                        "https://raw.githubusercontent.com/ios94/ipaashte/main/imgg/cats_screen_4.png",
+                        "https://raw.githubusercontent.com/ios94/ipaashte/main/imgg/cats_screen_5.png"
+                    ]
+                }
+            ]
+        },
+        {
+            "id": 985653378,
+            "name": "Cookie Clickers 2 - ashtemobile",
+            "version": "1.15.6",
+            "size": 67263178,
+            "icon": "img/cookieclickers2.jpg",
+            "badge": "",
+            "type": "games",
+            "install_url": "https://github.com/ios94/ipaashte/releases/download/V.5/Cookie_Clickers_2.ipa",
+            "download_url": "https://github.com/ios94/ipaashte/releases/download/V.5/Cookie_Clickers_2.ipa",
+            "bundleIdentifier": "it.redbitgames.cookieclickers2",
+            "marketplaceID": "",
+            "developerName": "AshteMobile",
+            "subtitle": "Awesome App",
+            "localizedDescription": "Genre: Games, Entertainment, Casual, Strategy",
+            "iconURL": "https://raw.githubusercontent.com/ios94/ipaashte/main/img/cookieclickers2.jpg",
+            "tintColor": "#04ecfc",
+            "category": "games",
+            "screenshotURLs": [
+                "https://raw.githubusercontent.com/ios94/ipaashte/main/imgg/cookieclickers2_screen_1.png",
+                "https://raw.githubusercontent.com/ios94/ipaashte/main/imgg/cookieclickers2_screen_2.png",
+                "https://raw.githubusercontent.com/ios94/ipaashte/main/imgg/cookieclickers2_screen_3.png",
+                "https://raw.githubusercontent.com/ios94/ipaashte/main/imgg/cookieclickers2_screen_4.png",
+                "https://raw.githubusercontent.com/ios94/ipaashte/main/imgg/cookieclickers2_screen_5.png"
+            ],
+            "screenshots": [
+                "https://raw.githubusercontent.com/ios94/ipaashte/main/imgg/cookieclickers2_screen_1.png",
+                "https://raw.githubusercontent.com/ios94/ipaashte/main/imgg/cookieclickers2_screen_2.png",
+                "https://raw.githubusercontent.com/ios94/ipaashte/main/imgg/cookieclickers2_screen_3.png",
+                "https://raw.githubusercontent.com/ios94/ipaashte/main/imgg/cookieclickers2_screen_4.png",
+                "https://raw.githubusercontent.com/ios94/ipaashte/main/imgg/cookieclickers2_screen_5.png"
+            ],
+            "versions": [
+                {
+                    "version": "1.15.6",
+                    "date": "2026-12-15T14:42:08+00:00",
+                    "localizedDescription": null,
+                    "downloadURL": "https://github.com/ios94/ipaashte/releases/download/V.5/Cookie_Clickers_2.ipa",
+                    "size": 67263178,
+                    "buildVersion": "100",
+                    "minOSVersion": "13.0",
+                    "screenshots": [
+                        "https://raw.githubusercontent.com/ios94/ipaashte/main/imgg/cookieclickers2_screen_1.png",
+                        "https://raw.githubusercontent.com/ios94/ipaashte/main/imgg/cookieclickers2_screen_2.png",
+                        "https://raw.githubusercontent.com/ios94/ipaashte/main/imgg/cookieclickers2_screen_3.png",
+                        "https://raw.githubusercontent.com/ios94/ipaashte/main/imgg/cookieclickers2_screen_4.png",
+                        "https://raw.githubusercontent.com/ios94/ipaashte/main/imgg/cookieclickers2_screen_5.png"
+                    ]
+                }
+            ]
+        },
+        {
+            "id": 6751950337,
+            "name": "Farm Life: Harvest Tycoon - ashtemobile",
+            "version": "1.5",
+            "size": 192975606,
+            "icon": "img/farmlife.jpg",
+            "badge": "",
+            "type": "games",
+            "install_url": "https://github.com/ios94/ipaashte/releases/download/V.5/Farm_Life.ipa",
+            "download_url": "https://github.com/ios94/ipaashte/releases/download/V.5/Farm_Life.ipa",
+            "bundleIdentifier": "com.miniclip.farmrush",
+            "marketplaceID": "",
+            "developerName": "AshteMobile",
+            "subtitle": "Awesome App",
+            "localizedDescription": "Genre: Games, Roleplaying, Simulation",
+            "iconURL": "https://raw.githubusercontent.com/ios94/ipaashte/main/img/farmlife.jpg",
+            "tintColor": "#04ecfc",
+            "category": "games",
+            "screenshotURLs": [
+                "https://raw.githubusercontent.com/ios94/ipaashte/main/imgg/farmlife_screen_1.jpg",
+                "https://raw.githubusercontent.com/ios94/ipaashte/main/imgg/farmlife_screen_2.jpg",
+                "https://raw.githubusercontent.com/ios94/ipaashte/main/imgg/farmlife_screen_3.jpg",
+                "https://raw.githubusercontent.com/ios94/ipaashte/main/imgg/farmlife_screen_4.jpg",
+                "https://raw.githubusercontent.com/ios94/ipaashte/main/imgg/farmlife_screen_5.jpg"
+            ],
+            "screenshots": [
+                "https://raw.githubusercontent.com/ios94/ipaashte/main/imgg/farmlife_screen_1.jpg",
+                "https://raw.githubusercontent.com/ios94/ipaashte/main/imgg/farmlife_screen_2.jpg",
+                "https://raw.githubusercontent.com/ios94/ipaashte/main/imgg/farmlife_screen_3.jpg",
+                "https://raw.githubusercontent.com/ios94/ipaashte/main/imgg/farmlife_screen_4.jpg",
+                "https://raw.githubusercontent.com/ios94/ipaashte/main/imgg/farmlife_screen_5.jpg"
+            ],
+            "versions": [
+                {
+                    "version": "1.5",
+                    "date": "2026-12-15T14:42:08+00:00",
+                    "localizedDescription": null,
+                    "downloadURL": "https://github.com/ios94/ipaashte/releases/download/V.5/Farm_Life.ipa",
+                    "size": 192975606,
+                    "buildVersion": "662",
+                    "minOSVersion": "15.0",
+                    "screenshots": [
+                        "https://raw.githubusercontent.com/ios94/ipaashte/main/imgg/farmlife_screen_1.jpg",
+                        "https://raw.githubusercontent.com/ios94/ipaashte/main/imgg/farmlife_screen_2.jpg",
+                        "https://raw.githubusercontent.com/ios94/ipaashte/main/imgg/farmlife_screen_3.jpg",
+                        "https://raw.githubusercontent.com/ios94/ipaashte/main/imgg/farmlife_screen_4.jpg",
+                        "https://raw.githubusercontent.com/ios94/ipaashte/main/imgg/farmlife_screen_5.jpg"
+                    ]
+                }
+            ]
+        },
+        {
+            "id": 6755469510,
+            "name": "Lost Prison - ashtemobile",
+            "version": "1.22.0",
+            "size": 206391667,
+            "icon": "img/lostprison.jpg",
+            "badge": "",
+            "type": "games",
+            "install_url": "https://github.com/ios94/ipaashte/releases/download/V.5/Lost_Prison.ipa",
+            "download_url": "https://github.com/ios94/ipaashte/releases/download/V.5/Lost_Prison.ipa",
+            "bundleIdentifier": "com.finetosurvive.master",
+            "marketplaceID": "",
+            "developerName": "AshteMobile",
+            "subtitle": "Awesome App",
+            "localizedDescription": "Genre: Games, Action, Entertainment, Casual",
+            "iconURL": "https://raw.githubusercontent.com/ios94/ipaashte/main/img/lostprison.jpg",
+            "tintColor": "#04ecfc",
+            "category": "games",
+            "screenshotURLs": [
+                "https://raw.githubusercontent.com/ios94/ipaashte/main/imgg/lostprison_screen_1.jpg",
+                "https://raw.githubusercontent.com/ios94/ipaashte/main/imgg/lostprison_screen_2.jpg",
+                "https://raw.githubusercontent.com/ios94/ipaashte/main/imgg/lostprison_screen_3.jpg",
+                "https://raw.githubusercontent.com/ios94/ipaashte/main/imgg/lostprison_screen_4.jpg",
+                "https://raw.githubusercontent.com/ios94/ipaashte/main/imgg/lostprison_screen_5.jpg"
+            ],
+            "screenshots": [
+                "https://raw.githubusercontent.com/ios94/ipaashte/main/imgg/lostprison_screen_1.jpg",
+                "https://raw.githubusercontent.com/ios94/ipaashte/main/imgg/lostprison_screen_2.jpg",
+                "https://raw.githubusercontent.com/ios94/ipaashte/main/imgg/lostprison_screen_3.jpg",
+                "https://raw.githubusercontent.com/ios94/ipaashte/main/imgg/lostprison_screen_4.jpg",
+                "https://raw.githubusercontent.com/ios94/ipaashte/main/imgg/lostprison_screen_5.jpg"
+            ],
+            "versions": [
+                {
+                    "version": "1.22.0",
+                    "date": "2026-12-15T14:42:08+00:00",
+                    "localizedDescription": null,
+                    "downloadURL": "https://github.com/ios94/ipaashte/releases/download/V.5/Lost_Prison.ipa",
+                    "size": 206391667,
+                    "buildVersion": "598",
+                    "minOSVersion": "15.0",
+                    "screenshots": [
+                        "https://raw.githubusercontent.com/ios94/ipaashte/main/imgg/lostprison_screen_1.jpg",
+                        "https://raw.githubusercontent.com/ios94/ipaashte/main/imgg/lostprison_screen_2.jpg",
+                        "https://raw.githubusercontent.com/ios94/ipaashte/main/imgg/lostprison_screen_3.jpg",
+                        "https://raw.githubusercontent.com/ios94/ipaashte/main/imgg/lostprison_screen_4.jpg",
+                        "https://raw.githubusercontent.com/ios94/ipaashte/main/imgg/lostprison_screen_5.jpg"
+                    ]
+                }
+            ]
+        },
+        {
             "id": 1159846171,
             "name": "Virtual Families 3 - ashtemobile",
             "version": "2.4.11",
