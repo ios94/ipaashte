@@ -634,8 +634,21 @@ static void ashteSwapHeaderIcon(UIView *v, UIView *root, UIImage *img) {
     for (UIView *s in [v.subviews copy]) ashteSwapHeaderIcon(s, root, img);
 }
 
+static BOOL ashteInsideMenuPanel(UIView *view) {
+    UIWindow *win = view.window;
+    if (!win) return NO;
+    CGSize ws = win.bounds.size;
+    for (UIView *p = view.superview; p && p != win; p = p.superview) {
+        CGSize ps = p.bounds.size;
+        if (ps.width >= ws.width * 0.35 && ps.width < ws.width * 0.92 &&
+            ps.height >= ws.height * 0.15 && ps.height < ws.height * 0.92) return YES;
+    }
+    return NO;
+}
+
 static BOOL isFloatingModWidget(UIView *view) {
     if (!view || !view.superview || !view.window) return NO;
+    if (ashteInsideMenuPanel(view)) return NO;
     CGSize sz = view.bounds.size;
     CGSize winSz = view.window.bounds.size;
     if (sz.width < 24.0 || sz.height < 24.0) return NO;
