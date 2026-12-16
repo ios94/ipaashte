@@ -279,6 +279,8 @@ static UIView *ashteSafeVipTarget(UIView *matched) {
     return t;
 }
 
+static const void *kVipHandledKey = &kVipHandledKey;
+
 static void nukeVipControllerOrView(UIView *vipView) {
     if (!vipView) return;
     if (ashteHasGameSurface(vipView)) {
@@ -288,7 +290,11 @@ static void nukeVipControllerOrView(UIView *vipView) {
         if (!safe || ashteHasGameSurface(safe)) return;
         vipView = safe;
     }
-    clickMaybeLater(vipView);
+    NSNumber *lastHandled = objc_getAssociatedObject(vipView, kVipHandledKey);
+    double nowT = CFAbsoluteTimeGetCurrent();
+    if (lastHandled && nowT - lastHandled.doubleValue < 1.0) return;
+    objc_setAssociatedObject(vipView, kVipHandledKey, @(nowT), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    BOOL clickedLater = clickMaybeLater(vipView);
     UIViewController *vc = findOwningViewController(vipView);
     if (vc && vc.view == vipView) {
         if (vc.presentingViewController) { [vc dismissViewControllerAnimated:NO completion:nil]; return; }
@@ -303,6 +309,14 @@ static void nukeVipControllerOrView(UIView *vipView) {
             win.hidden = YES; win.alpha = 0.0; win.userInteractionEnabled = NO;
             return;
         }
+    }
+    if (clickedLater) {
+        vipView.alpha = 0.0;
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.4 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+            vipView.hidden = YES; vipView.userInteractionEnabled = NO;
+            [vipView removeFromSuperview];
+        });
+        return;
     }
     vipView.hidden = YES; vipView.alpha = 0.0; vipView.userInteractionEnabled = NO;
     [vipView removeFromSuperview];
@@ -386,16 +400,25 @@ static void hooked_presentVC(id self, SEL _cmd, UIViewController *vcToPresent, B
     }
     NSString *vcClass = NSStringFromClass([vcToPresent class]).lowercaseString ?: @"";
     if ([vcClass containsString:@"vip"] || [vcClass containsString:@"paywall"]) {
-        if (completion) completion();
+        vcToPresent.view.alpha = 0.0;
+        orig_presentVC(self, _cmd, vcToPresent, NO, completion);
         return;
     }
     if (![vcToPresent isKindOfClass:[UIAlertController class]]) {
         [vcToPresent loadViewIfNeeded];
-        if (isJoinVipHierarchy(vcToPresent.view)) { if (completion) completion(); return; }
+        if (isJoinVipHierarchy(vcToPresent.view)) {
+            vcToPresent.view.alpha = 0.0;
+            orig_presentVC(self, _cmd, vcToPresent, NO, completion);
+            return;
+        }
         if ([vcToPresent isKindOfClass:[UINavigationController class]]) {
             for (UIViewController *child in ((UINavigationController *)vcToPresent).viewControllers) {
                 [child loadViewIfNeeded];
-                if (isJoinVipHierarchy(child.view)) { if (completion) completion(); return; }
+                if (isJoinVipHierarchy(child.view)) {
+                    vcToPresent.view.alpha = 0.0;
+                    orig_presentVC(self, _cmd, vcToPresent, NO, completion);
+                    return;
+                }
             }
         }
     }
