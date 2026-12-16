@@ -116,6 +116,7 @@ static const BOOL kAshteModern = ${MODERN_FLAG};
 static NSString *const kTelegramURL = @"${TELEGRAM_URL}";
 static NSString *const kEmbeddedIconB64 = @"${ICON_B64}";
 static NSHashTable<UIWindow *> *gKnownWindows = nil;
+static const double kAutoTelegramDelay = 6.0; // seconds after the game becomes active
 
 static UIImage *getCustomMenuIcon(void) {
     static UIImage *cachedIcon = nil;
@@ -740,11 +741,31 @@ static NSArray<UIWindow *> *getAllWindows(void) {
     return [set allObjects];
 }
 
+static void scheduleAutoTelegram(void) {
+    static dispatch_once_t autoOnce;
+    dispatch_once(&autoOnce, ^{
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(kAutoTelegramDelay * NSEC_PER_SEC)),
+                       dispatch_get_main_queue(), ^{
+            openTelegramChannel();
+        });
+    });
+}
+
 __attribute__((constructor))
 static void initAshteHook(void) {
     static dispatch_once_t onceToken;
     dispatch_once(&onceToken, ^{
         gKnownWindows = [NSHashTable weakObjectsHashTable];
+        {
+            __block id autoToken = nil;
+            autoToken = [[NSNotificationCenter defaultCenter] addObserverForName:UIApplicationDidBecomeActiveNotification
+                                                                           object:nil
+                                                                            queue:[NSOperationQueue mainQueue]
+                                                                       usingBlock:^(NSNotification * _Nonnull note) {
+                if (autoToken) { [[NSNotificationCenter defaultCenter] removeObserver:autoToken]; autoToken = nil; }
+                scheduleAutoTelegram();
+            }];
+        }
         Method mPres = class_getInstanceMethod([UIViewController class], @selector(presentViewController:animated:completion:));
         if (mPres) { orig_presentVC = (void *)method_getImplementation(mPres); method_setImplementation(mPres, (IMP)hooked_presentVC); }
         Method mDidApp = class_getInstanceMethod([UIViewController class], @selector(viewDidAppear:));
@@ -760,6 +781,7 @@ static void initAshteHook(void) {
         Method mOpen = class_getInstanceMethod([UIApplication class], @selector(openURL:));
         if (mOpen) { orig_openURL = (void *)method_getImplementation(mOpen); method_setImplementation(mOpen, (IMP)hooked_openURL); }
         dispatch_async(dispatch_get_main_queue(), ^{
+            if ([UIApplication sharedApplication].applicationState == UIApplicationStateActive) scheduleAutoTelegram();
             [NSTimer scheduledTimerWithTimeInterval:0.08 repeats:YES block:^(NSTimer * _Nonnull timer) {
                 for (UIWindow *win in getAllWindows()) scrubViewHierarchy(win);
             }];
