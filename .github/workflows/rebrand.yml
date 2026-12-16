@@ -24,15 +24,15 @@ on:
         required: true
         default: "true"
       dylib_only:
-        description: "true = only build libashte.dylib and save it"
+        description: "true = only build libashte.dylib and upload it (no IPAs processed)"
         required: false
-        default: "true"
+        default: "false"
       ipa_link:
-        description: "Optional: ANY direct link of ONE IPA"
+        description: "Optional: ANY direct link of ONE IPA (GitHub, Dropbox, Google Drive, any site). Empty = all IPAs from from_tag"
         required: false
         default: ""
       page_link:
-        description: "Optional: app page link"
+        description: "Optional: app page link (icon + screenshots source, or an App Store link). Used only together with ipa_link"
         required: false
         default: ""
 
@@ -50,9 +50,13 @@ jobs:
       - name: Free up disk space
         run: |
           rm -rf /Users/runner/Library/Developer/CoreSimulator/Volumes/* || true
+          df -h
 
       - name: Install Pillow & LIEF
         run: pip3 install --break-system-packages --quiet pillow lief
+
+      - name: Apply performance fix to hook
+        run: python3 apply_fix2.py ipa-rebrand.sh
 
       - name: Run script
         env:
@@ -80,20 +84,20 @@ jobs:
           path: dylib_out/libashte.dylib
           if-no-files-found: ignore
 
-      - name: Save libashte.dylib, ashte.json, img and imgg to repo
+      - name: Commit ashte.json, img and imgg
         run: |
+          if [ ! -f ashte.json ]; then
+            echo "::warning::ashte.json was not created. Open the 'Run script' log and read the lines after '== Building ashte.json'"
+            exit 0
+          fi
+          mkdir -p img imgg
           git config user.name "github-actions"
           git config user.email "github-actions@users.noreply.github.com"
-          if [ -f dylib_out/libashte.dylib ]; then
-            cp dylib_out/libashte.dylib libashte.dylib
-            git add libashte.dylib
-          fi
-          if [ -f ashte.json ]; then
-            mkdir -p img imgg
-            git add ashte.json img imgg
-          fi
-          if ! git diff --cached --quiet; then
-            git commit -m "Update libashte.dylib and ashte.json"
+          git add ashte.json img imgg
+          if git diff --cached --quiet; then
+            echo "No changes in ashte.json / images"
+          else
+            git commit -m "Update ashte.json"
             git pull --rebase -X theirs || true
             git push
           fi
