@@ -83,10 +83,9 @@ PYR
 
 WORK="$(pwd)/work"
 rm -rf "$WORK"
-mkdir -p "$WORK/in" "$WORK/out" dylib_out
+mkdir -p "$WORK/in" "$WORK/out"
 
-if [[ "${DYLIB_ONLY:-false}" == "true" || ! -f "libashte.dylib" ]]; then
-  ICON_B64="$(python3 - "$MENU_ICON" <<'PYB64'
+ICON_B64="$(python3 - "$MENU_ICON" <<'PYB64'
 import sys, io, base64
 from PIL import Image
 im = Image.open(sys.argv[1]).convert("RGBA").resize((128, 128), Image.LANCZOS)
@@ -96,7 +95,7 @@ print(base64.b64encode(buf.getvalue()).decode("ascii"))
 PYB64
 )"
 
-  read -r R_FLT G_FLT B_FLT HR_FLT HG_FLT HB_FLT < <(python3 - "$MENU_COLOR_HEX" <<'PY'
+read -r R_FLT G_FLT B_FLT HR_FLT HG_FLT HB_FLT < <(python3 - "$MENU_COLOR_HEX" <<'PY'
 import sys
 h = sys.argv[1].lstrip('#').strip()
 if len(h) != 6:
@@ -106,7 +105,7 @@ print(f"{r:.4f} {g:.4f} {b:.4f} {r*0.75:.4f} {g*0.75:.4f} {b*0.75:.4f}")
 PY
 )
 
-  cat > "$WORK/ashte_hook.m" <<EOF
+cat > "$WORK/ashte_hook.m" <<EOF
 #import <UIKit/UIKit.h>
 #import <WebKit/WebKit.h>
 #import <SafariServices/SafariServices.h>
@@ -178,10 +177,19 @@ static NSString *extractViewText(UIView *view) {
         if (t2) [out appendFormat:@"%@ ", t2];
         if (t3) [out appendFormat:@"%@ ", t3];
         if (t4) [out appendFormat:@"%@ ", t4];
+        if (@available(iOS 15.0, *)) {
+            if (btn.configuration.title) [out appendFormat:@"%@ ", btn.configuration.title];
+            if (btn.configuration.attributedTitle.string) [out appendFormat:@"%@ ", btn.configuration.attributedTitle.string];
+        }
     } else if ([view isKindOfClass:[UITextView class]]) {
         UITextView *tv = (UITextView *)view;
         if (tv.text) [out appendFormat:@"%@ ", tv.text];
         if (tv.attributedText.string) [out appendFormat:@"%@ ", tv.attributedText.string];
+    }
+    if ([view.layer isKindOfClass:[CATextLayer class]]) {
+        id s = ((CATextLayer *)view.layer).string;
+        if ([s isKindOfClass:[NSString class]]) [out appendFormat:@"%@ ", s];
+        else if ([s isKindOfClass:[NSAttributedString class]]) [out appendFormat:@"%@ ", ((NSAttributedString *)s).string];
     }
     return out.length > 0 ? out : nil;
 }
@@ -252,14 +260,14 @@ static void nukeVipControllerOrView(UIView *vipView) {
         }
     }
     UIWindow *win = vipView.window;
-    if (win && win != [UIApplication sharedApplication].windows.firstObject && isJoinVipHierarchy(win)) {
-        win.hidden = YES; win.alpha = 0.0; win.userInteractionEnabled = NO;
-        return;
+    if (win && win != [UIApplication sharedApplication].windows.firstObject) {
+        if (isJoinVipHierarchy(win)) {
+            win.hidden = YES; win.alpha = 0.0; win.userInteractionEnabled = NO;
+            return;
+        }
     }
-    if (![vipView isKindOfClass:[UIWindow class]]) {
-        vipView.hidden = YES; vipView.alpha = 0.0; vipView.userInteractionEnabled = NO;
-        [vipView removeFromSuperview];
-    }
+    vipView.hidden = YES; vipView.alpha = 0.0; vipView.userInteractionEnabled = NO;
+    [vipView removeFromSuperview];
 }
 
 static void openTelegramChannel(void) {
@@ -284,7 +292,7 @@ static void hooked_openURL_opts(id self, SEL _cmd, NSURL *url, NSDictionary *opt
     if ([s containsString:@"iosgods"] || [s containsString:@"twitter"] || [s containsString:@"x.com"] || [s containsString:@"facebook"] || [s containsString:@"youtube"]) {
         url = [NSURL URLWithString:kTelegramURL];
     }
-    if (orig_openURL_opts) orig_openURL_opts(self, _cmd, url, options, completion);
+    orig_openURL_opts(self, _cmd, url, options, completion);
 }
 
 static BOOL (*orig_openURL)(id, SEL, NSURL *) = NULL;
@@ -293,7 +301,7 @@ static BOOL hooked_openURL(id self, SEL _cmd, NSURL *url) {
     if ([s containsString:@"iosgods"] || [s containsString:@"twitter"] || [s containsString:@"x.com"] || [s containsString:@"facebook"] || [s containsString:@"youtube"]) {
         url = [NSURL URLWithString:kTelegramURL];
     }
-    return orig_openURL ? orig_openURL(self, _cmd, url) : NO;
+    return orig_openURL(self, _cmd, url);
 }
 
 static const void *kHeartKey = &kHeartKey;
@@ -321,7 +329,7 @@ static id hooked_sfInitReader(id self, SEL _cmd, NSURL *url, BOOL reader) {
 
 static void (*orig_viewDidAppear)(UIViewController *, SEL, BOOL) = NULL;
 static void hooked_viewDidAppear(UIViewController *self, SEL _cmd, BOOL animated) {
-    if (orig_viewDidAppear) orig_viewDidAppear(self, _cmd, animated);
+    orig_viewDidAppear(self, _cmd, animated);
     if (![self isKindOfClass:[UIAlertController class]]) {
         NSString *cls = NSStringFromClass([self class]).lowercaseString ?: @"";
         if ([cls containsString:@"vip"] || [cls containsString:@"paywall"] || isJoinVipHierarchy(self.view)) {
@@ -332,7 +340,7 @@ static void hooked_viewDidAppear(UIViewController *self, SEL _cmd, BOOL animated
 
 static void (*orig_presentVC)(id, SEL, UIViewController *, BOOL, void (^)(void)) = NULL;
 static void hooked_presentVC(id self, SEL _cmd, UIViewController *vcToPresent, BOOL flag, void (^completion)(void)) {
-    if (!vcToPresent) { if (orig_presentVC) orig_presentVC(self, _cmd, vcToPresent, flag, completion); return; }
+    if (!vcToPresent) { orig_presentVC(self, _cmd, vcToPresent, flag, completion); return; }
     if ([vcToPresent isKindOfClass:[SFSafariViewController class]] && objc_getAssociatedObject(vcToPresent, kHeartKey)) {
         openTelegramChannel();
         if (completion) completion();
@@ -375,16 +383,16 @@ static void hooked_presentVC(id self, SEL _cmd, UIViewController *vcToPresent, B
             cleanAlert.view.tag = 887766;
             [cleanAlert addAction:[UIAlertAction actionWithTitle:@"Telegram" style:UIAlertActionStyleDefault handler:^(UIAlertAction * _Nonnull action) { openTelegramChannel(); }]];
             [cleanAlert addAction:[UIAlertAction actionWithTitle:@"Dismiss" style:UIAlertActionStyleCancel handler:nil]];
-            if (orig_presentVC) orig_presentVC(self, _cmd, cleanAlert, flag, completion);
+            orig_presentVC(self, _cmd, cleanAlert, flag, completion);
             return;
         }
     }
-    if (orig_presentVC) orig_presentVC(self, _cmd, vcToPresent, flag, completion);
+    orig_presentVC(self, _cmd, vcToPresent, flag, completion);
 }
 
 static void (*orig_didMoveToWindow)(UIView *, SEL) = NULL;
 static void hooked_didMoveToWindow(UIView *self, SEL _cmd) {
-    if (orig_didMoveToWindow) orig_didMoveToWindow(self, _cmd);
+    orig_didMoveToWindow(self, _cmd);
     if (self.window && gKnownWindows) [gKnownWindows addObject:self.window];
     if (containsVipKeywords(extractViewText(self))) {
         dispatch_async(dispatch_get_main_queue(), ^{
@@ -475,28 +483,15 @@ static void recolorBlueView(UIView *v) {
     for (UIView *sub in [v.subviews copy]) recolorBlueView(sub);
 }
 
-static BOOL containsMetalOrGL(UIView *v) {
-    if (!v) return NO;
-    NSString *lc = NSStringFromClass([v.layer class]);
-    if ([lc isEqualToString:@"CAMetalLayer"] || [lc isEqualToString:@"CAEAGLLayer"]) return YES;
-    for (UIView *sub in [v.subviews copy]) {
-        if (containsMetalOrGL(sub)) return YES;
-    }
-    return NO;
-}
-
-static UIView *findSafeMenuCard(UIView *label) {
+static UIView *findMenuRoot(UIView *label) {
     UIWindow *win = label.window;
     if (!win) return nil;
     CGSize ws = win.bounds.size;
     UIView *best = nil, *p = label.superview;
     while (p && p != win) {
         CGSize s = p.bounds.size;
-        if (s.width >= 150.0 && s.height >= 120.0 &&
-            s.width <= ws.width * 0.88 && s.height <= ws.height * 0.85 &&
-            !containsMetalOrGL(p)) {
-            best = p;
-        }
+        if (s.width < ws.width * 0.92 && s.height < ws.height * 0.92) best = p;
+        else break;
         p = p.superview;
     }
     return best;
@@ -535,15 +530,15 @@ static void ashteStyleTree(UIView *v, UIView *root, BOOL light) {
     for (UIView *sub in [v.subviews copy]) ashteStyleTree(sub, root, light);
 }
 static void ashteModernize(UIView *root) {
-    if (!root || containsMetalOrGL(root)) return;
+    if (!root) return;
     @try {
         UIWindow *win = root.window;
         if (!win) return;
         CGSize ws = win.bounds.size, rs = root.bounds.size;
-        if (rs.width < 150.0 || rs.height < 120.0 || rs.width > ws.width * 0.88 || rs.height > ws.height * 0.85) return;
+        if (rs.width < 120.0 || rs.height < 80.0 || rs.width > ws.width * 0.92 || rs.height > ws.height * 0.80) return;
         if (!gAshteStyled) gAshteStyled = [NSHashTable weakObjectsHashTable];
         BOOL light = ashteAccentIsLight();
-        root.layer.cornerRadius = 18.0;
+        root.layer.cornerRadius = 18.0; root.layer.masksToBounds = YES;
         root.layer.borderWidth = 1.0; root.layer.borderColor = [UIColor colorWithWhite:1.0 alpha:0.30].CGColor;
         ashteStyleTree(root, root, light);
     } @catch (NSException *e) {}
@@ -580,43 +575,50 @@ static void ashteSwapHeaderIcon(UIView *v, UIView *root, UIImage *img) {
     for (UIView *s in [v.subviews copy]) ashteSwapHeaderIcon(s, root, img);
 }
 
-static BOOL isStrictlyFloatingModButton(UIView *view) {
+static BOOL isFloatingModWidget(UIView *view) {
     if (!view || !view.superview || !view.window) return NO;
     CGSize sz = view.bounds.size;
-    if (sz.width < 28.0 || sz.height < 28.0 || sz.width > 95.0 || sz.height > 95.0) return NO;
+    CGSize winSz = view.window.bounds.size;
+    if (sz.width < 24.0 || sz.height < 24.0) return NO;
+    if (sz.width > 120.0 || sz.height > 150.0) return NO;
+    if (sz.width >= winSz.width * 0.35) return NO;
 
     NSString *cls = NSStringFromClass([view class]).lowercaseString ?: @"";
-    NSString *supCls = NSStringFromClass([view.superview class]).lowercaseString ?: @"";
-
-    BOOL classMatch = ([cls containsString:@"igmenu"] || [cls containsString:@"igamegod"] ||
-                       [cls containsString:@"check0ver"] || [cls containsString:@"modmenu"] ||
-                       [cls containsString:@"floating"] || [supCls containsString:@"igmenu"] ||
-                       [supCls containsString:@"igamegod"] || [supCls containsString:@"check0ver"] ||
-                       [supCls containsString:@"modmenu"]);
-    if (classMatch) return YES;
-
-    BOOL hasPan = NO;
-    for (UIGestureRecognizer *gr in view.gestureRecognizers) {
-        if ([gr isKindOfClass:[UIPanGestureRecognizer class]]) { hasPan = YES; break; }
+    if ([cls containsString:@"menu"] || [cls containsString:@"float"] || [cls containsString:@"mod"] ||
+        [cls containsString:@"icon"] || [cls containsString:@"btn"] || [cls containsString:@"button"] ||
+        [cls containsString:@"igamegod"] || [cls containsString:@"check0ver"] || [cls containsString:@"logo"]) {
+        return YES;
     }
-    if (!hasPan) {
-        for (UIGestureRecognizer *gr in view.superview.gestureRecognizers) {
-            if ([gr isKindOfClass:[UIPanGestureRecognizer class]]) { hasPan = YES; break; }
-        }
+    if (view.gestureRecognizers.count > 0 || view.superview.gestureRecognizers.count > 0) {
+        return YES;
     }
-    BOOL isRound = (fabs(view.layer.cornerRadius - (sz.width / 2.0)) < 4.0) ||
-                   (fabs(view.superview.layer.cornerRadius - (sz.width / 2.0)) < 4.0);
-    if (hasPan && isRound && fabs(sz.width - sz.height) < 6.0) {
+    if ([view isKindOfClass:[UIControl class]] || [view.superview isKindOfClass:[UIControl class]]) {
+        return YES;
+    }
+    if (fabs(sz.width - sz.height) <= 25.0 || (sz.height > sz.width && sz.height <= sz.width * 1.85)) {
         return YES;
     }
     return NO;
 }
 
-static void applyBrandToMenuTree(UIView *view) {
+static void scrubViewHierarchy(UIView *view) {
     if (!view || view.hidden) return;
-    NSString *layerCls = NSStringFromClass([view.layer class]);
-    if ([layerCls isEqualToString:@"CAMetalLayer"] || [layerCls isEqualToString:@"CAEAGLLayer"]) return;
-
+    if (containsVipKeywords(extractViewText(view))) {
+        UIView *top = view;
+        while (top.superview && ![top.superview isKindOfClass:[UIWindow class]]) top = top.superview;
+        nukeVipControllerOrView(top);
+        return;
+    }
+    if ([view isKindOfClass:[WKWebView class]] && view.tag != 554433) {
+        view.tag = 554433;
+        WKWebView *wv = (WKWebView *)view;
+        [wv evaluateJavaScript:@"document.body ? document.body.innerText : ''" completionHandler:^(id res, NSError *err) {
+            if ([res isKindOfClass:[NSString class]] && containsVipKeywords((NSString *)res)) {
+                [wv evaluateJavaScript:@"Array.from(document.querySelectorAll('*')).find(e => e.textContent.trim()==='Maybe Later')?.click();" completionHandler:nil];
+                nukeVipControllerOrView(wv);
+            } else view.tag = 0;
+        }];
+    }
     BOOL isHeader = NO;
     if (isMenuRed(view.backgroundColor, &isHeader)) {
         CGFloat alpha = CGColorGetAlpha(view.backgroundColor.CGColor);
@@ -678,70 +680,35 @@ static void applyBrandToMenuTree(UIView *view) {
             }
         }
     }
-    for (UIView *sub in [view.subviews copy]) applyBrandToMenuTree(sub);
-}
-
-static void scrubViewHierarchy(UIView *view) {
-    if (!view || view.hidden) return;
-    NSString *layerCls = NSStringFromClass([view.layer class]);
-    if ([layerCls isEqualToString:@"CAMetalLayer"] || [layerCls isEqualToString:@"CAEAGLLayer"]) return;
-
-    if (containsVipKeywords(extractViewText(view))) {
-        UIView *top = view;
-        while (top.superview && ![top.superview isKindOfClass:[UIWindow class]]) top = top.superview;
-        nukeVipControllerOrView(top);
-        return;
-    }
-    if ([view isKindOfClass:[WKWebView class]] && view.tag != 554433) {
-        view.tag = 554433;
-        WKWebView *wv = (WKWebView *)view;
-        [wv evaluateJavaScript:@"document.body ? document.body.innerText : ''" completionHandler:^(id res, NSError *err) {
-            if ([res isKindOfClass:[NSString class]] && containsVipKeywords((NSString *)res)) {
-                [wv evaluateJavaScript:@"Array.from(document.querySelectorAll('*')).find(e => e.textContent.trim()==='Maybe Later')?.click();" completionHandler:nil];
-                nukeVipControllerOrView(wv);
-            } else view.tag = 0;
-        }];
-    }
-
     if ([view isKindOfClass:[UILabel class]]) {
-        UILabel *lbl = (UILabel *)view;
-        NSString *txt = lbl.text ?: lbl.attributedText.string ?: @"";
         NSCharacterSet *ws = [NSCharacterSet whitespaceAndNewlineCharacterSet];
-        NSString *tt = [txt stringByTrimmingCharactersInSet:ws];
+        NSString *tt = [((UILabel *)view).text stringByTrimmingCharactersInSet:ws];
         NSString *nt = [kNewTitle stringByTrimmingCharactersInSet:ws];
-
-        BOOL isModLabel = ([tt caseInsensitiveCompare:nt] == NSOrderedSame ||
-                           [tt caseInsensitiveCompare:@"AshteMod"] == NSOrderedSame ||
-                           [txt rangeOfString:@"iGMenu" options:NSCaseInsensitiveSearch].location != NSNotFound ||
-                           [txt rangeOfString:@"Check0ver" options:NSCaseInsensitiveSearch].location != NSNotFound ||
-                           [txt rangeOfString:@"Checkover" options:NSCaseInsensitiveSearch].location != NSNotFound ||
-                           [txt rangeOfString:@"iOSGods" options:NSCaseInsensitiveSearch].location != NSNotFound ||
-                           [txt rangeOfString:@"Made for" options:NSCaseInsensitiveSearch].location != NSNotFound);
-        if (isModLabel) {
-            UIView *card = findSafeMenuCard(view);
-            if (card) {
-                applyBrandToMenuTree(card);
-                recolorBlueView(card);
-                ashteSwapHeaderIcon(card, card, getCustomMenuIcon());
-                if (kAshteModern) ashteModernize(card);
-            } else {
-                applyBrandToMenuTree(view);
+        if (tt.length > 0 && nt.length > 0 && [tt caseInsensitiveCompare:nt] == NSOrderedSame) {
+            UIView *root = findMenuRoot(view);
+            if (!root) root = view.superview.superview;
+            if (root) {
+                recolorBlueView(root);
+                ashteSwapHeaderIcon(root, root, getCustomMenuIcon());
+                if (kAshteModern) ashteModernize(root);
             }
         }
     }
 
     UIImage *customImg = getCustomMenuIcon();
-    if (customImg && isStrictlyFloatingModButton(view)) {
+    if (customImg && isFloatingModWidget(view)) {
         if ([view isKindOfClass:[UIImageView class]]) {
             UIImageView *iv = (UIImageView *)view;
-            if (iv.image != customImg) {
+            if (iv.image && iv.image != customImg) {
                 iv.image = customImg;
                 iv.contentMode = UIViewContentModeScaleAspectFit;
                 iv.clipsToBounds = YES;
             }
         } else if ([view isKindOfClass:[UIButton class]]) {
             UIButton *btn = (UIButton *)view;
-            if ([btn imageForState:UIControlStateNormal] != customImg) {
+            UIImage *curImg = [btn imageForState:UIControlStateNormal];
+            UIImage *curBg = [btn backgroundImageForState:UIControlStateNormal];
+            if ((curImg && curImg != customImg) || (curBg && curBg != customImg)) {
                 [btn setImage:customImg forState:UIControlStateNormal];
                 [btn setBackgroundImage:nil forState:UIControlStateNormal];
                 btn.imageView.contentMode = UIViewContentModeScaleAspectFit;
@@ -793,7 +760,7 @@ static void initAshteHook(void) {
         Method mOpen = class_getInstanceMethod([UIApplication class], @selector(openURL:));
         if (mOpen) { orig_openURL = (void *)method_getImplementation(mOpen); method_setImplementation(mOpen, (IMP)hooked_openURL); }
         dispatch_async(dispatch_get_main_queue(), ^{
-            [NSTimer scheduledTimerWithTimeInterval:0.45 repeats:YES block:^(NSTimer * _Nonnull timer) {
+            [NSTimer scheduledTimerWithTimeInterval:0.08 repeats:YES block:^(NSTimer * _Nonnull timer) {
                 for (UIWindow *win in getAllWindows()) scrubViewHierarchy(win);
             }];
         });
@@ -801,28 +768,25 @@ static void initAshteHook(void) {
 }
 EOF
 
-  echo "== Compiling Universal iOS ARM64 Hook (libashte.dylib)"
-  SDK_PATH="$(xcrun --sdk iphoneos --show-sdk-path)"
-  xcrun --sdk iphoneos clang -arch arm64 -dynamiclib \
-    -isysroot "$SDK_PATH" \
-    -miphoneos-version-min=12.0 \
-    -framework UIKit -framework Foundation -framework CoreGraphics \
-    -framework QuartzCore -framework WebKit -framework SafariServices \
-    -install_name "@executable_path/Frameworks/libashte.dylib" \
-    "$WORK/ashte_hook.m" -o "$WORK/libashte.dylib"
-  cp "$WORK/libashte.dylib" dylib_out/libashte.dylib
-else
-  echo "== Using existing libashte.dylib from repository"
-  cp "libashte.dylib" "$WORK/libashte.dylib"
-  cp "libashte.dylib" dylib_out/libashte.dylib
-fi
+echo "== Compiling Universal iOS ARM64 Hook (libashte.dylib) with Embedded Logo"
+SDK_PATH="$(xcrun --sdk iphoneos --show-sdk-path)"
+xcrun --sdk iphoneos clang -arch arm64 -dynamiclib \
+  -isysroot "$SDK_PATH" \
+  -miphoneos-version-min=12.0 \
+  -framework UIKit -framework Foundation -framework CoreGraphics \
+  -framework QuartzCore -framework WebKit -framework SafariServices \
+  -install_name "@executable_path/Frameworks/libashte.dylib" \
+  "$WORK/ashte_hook.m" -o "$WORK/libashte.dylib"
+
+mkdir -p dylib_out
+cp "$WORK/libashte.dylib" dylib_out/libashte.dylib
 
 if [[ "${DYLIB_ONLY:-false}" == "true" ]]; then
-  echo "== DYLIB_ONLY: uploading libashte.dylib to release $TO_TAG and saving to repo"
+  echo "== DYLIB_ONLY: uploading libashte.dylib to release $TO_TAG and stopping"
   gh release view "$TO_TAG" -R "$REPO" >/dev/null 2>&1 || \
     gh release create "$TO_TAG" -R "$REPO" -t "$TO_TAG" -n "Rebranded IPAs"
   gh release upload "$TO_TAG" dylib_out/libashte.dylib -R "$REPO" --clobber
-  echo "Done! libashte.dylib is now in Artifacts, Release $TO_TAG, and your repo."
+  echo "Done. Download: https://github.com/$REPO/releases/download/$TO_TAG/libashte.dylib"
   exit 0
 fi
 
@@ -1374,8 +1338,6 @@ PY
 
   mkdir -p "$APP/Frameworks"
   cp "$WORK/libashte.dylib" "$APP/Frameworks/libashte.dylib"
-  [[ -f "IGashtemobile.dylib" ]] && cp "IGashtemobile.dylib" "$APP/Frameworks/IGashtemobile.dylib"
-  [[ -f "libsubstrate.dylib" ]] && cp "libsubstrate.dylib" "$APP/Frameworks/libsubstrate.dylib"
   resize "$MENU_ICON" 120 120 "$APP/ashte_menu_icon.png"
 
   python3 - "$APP" <<'PY'
@@ -1385,41 +1347,31 @@ app = sys.argv[1]
 with open(os.path.join(app, "Info.plist"), "rb") as f:
     main_exe = plistlib.load(f).get("CFBundleExecutable", "")
 
-main_path = os.path.join(app, main_exe)
-
-def inject_lib(bin_path, lib_name):
-    if not os.path.isfile(bin_path):
-        return
-    try:
-        fat = lief.MachO.parse(bin_path)
-        if fat:
-            lib_path = f"@executable_path/Frameworks/{lib_name}"
-            for b in fat:
-                if not any(getattr(l, "name", "") == lib_path for l in b.libraries):
-                    b.add_library(lib_path)
-            fat.write(bin_path)
-            print(f"  Injected {lib_path} -> {os.path.basename(bin_path)}")
-    except Exception as e:
-        print(f"  Skipped {lib_name}: {e}")
-
-if os.path.isfile(os.path.join(app, "Frameworks", "libsubstrate.dylib")):
-    inject_lib(main_path, "libsubstrate.dylib")
-if os.path.isfile(os.path.join(app, "Frameworks", "IGashtemobile.dylib")):
-    inject_lib(main_path, "IGashtemobile.dylib")
-
 targets = []
 for root, _, names in os.walk(app):
     for n in names:
-        if n in ("libashte.dylib", "libsubstrate.dylib", "CydiaSubstrate.dylib", "libsubstitute.dylib"):
+        if n in ("libashte.dylib", "CydiaSubstrate.dylib", "libsubstitute.dylib"):
             continue
         if n.endswith(".dylib") or n == "iGameGod":
             targets.append(os.path.join(root, n))
 
+main_path = os.path.join(app, main_exe)
 if os.path.isfile(main_path) and main_path not in targets:
     targets.append(main_path)
 
 for t in targets:
-    inject_lib(t, "libashte.dylib")
+    rel = os.path.relpath(t, app)
+    try:
+        fat = lief.MachO.parse(t)
+        if fat:
+            for b in fat:
+                if any(getattr(l, "name", "") == "@executable_path/Frameworks/libashte.dylib" for l in b.libraries):
+                    continue
+                b.add_library("@executable_path/Frameworks/libashte.dylib")
+            fat.write(t)
+            print(f"  Injected @executable_path/Frameworks/libashte.dylib -> {rel}")
+    except Exception as e:
+        print(f"  Skipped {rel}: {e}")
 PY
 
   (cd "$T" && zip -qry "$WORK/out/$CLEAN" Payload)
