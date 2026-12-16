@@ -85,7 +85,7 @@ mkdir -p "$WORK/in" "$WORK/out" dylib_out
 ICON_B64="$(python3 - "$MENU_ICON" <<'PYB64'
 import sys, io, base64
 from PIL import Image
-im = Image.open(sys.argv[1]).convert("RGBA").resize((128, 128), Image.LANCZOS)
+im = Image.open(sys.argv[1]).convert("RGBA").resize((120, 120), Image.LANCZOS)
 buf = io.BytesIO()
 im.save(buf, "PNG", optimize=True)
 print(base64.b64encode(buf.getvalue()).decode("ascii"))
@@ -106,60 +106,48 @@ static UIImage *getCustomMenuIcon(void) {
     static dispatch_once_t onceToken;
     dispatch_once(&onceToken, ^{
         NSString *p = [[NSBundle mainBundle] pathForResource:@"ashte_menu_icon" ofType:@"png"];
-        if (p) {
-            cachedIcon = [UIImage imageWithContentsOfFile:p];
-        }
+        if (p) cachedIcon = [UIImage imageWithContentsOfFile:p];
         if (!cachedIcon && kEmbeddedIconB64.length > 0) {
             NSData *d = [[NSData alloc] initWithBase64EncodedString:kEmbeddedIconB64 options:NSDataBase64DecodingIgnoreUnknownCharacters];
-            if (d) {
-                cachedIcon = [UIImage imageWithData:d scale:2.0];
-            }
+            if (d) cachedIcon = [UIImage imageWithData:d scale:2.0];
         }
     });
     return cachedIcon;
+}
+
+static BOOL isOldBrandString(NSString *s) {
+    if (!s || s.length == 0) return NO;
+    return ([s rangeOfString:@"Check0ver" options:NSCaseInsensitiveSearch].location != NSNotFound ||
+            [s rangeOfString:@"Checkover" options:NSCaseInsensitiveSearch].location != NSNotFound ||
+            [s rangeOfString:@"iOSGods" options:NSCaseInsensitiveSearch].location != NSNotFound ||
+            [s rangeOfString:@"Made for" options:NSCaseInsensitiveSearch].location != NSNotFound ||
+            [s rangeOfString:@"iGMenu" options:NSCaseInsensitiveSearch].location != NSNotFound);
+}
+
+static BOOL isModClass(id obj) {
+    if (!obj) return NO;
+    NSString *cls = NSStringFromClass([obj class]).lowercaseString ?: @"";
+    return ([cls containsString:@"igmenu"] ||
+            [cls containsString:@"check0ver"] ||
+            [cls containsString:@"checkover"] ||
+            [cls containsString:@"igamegod"] ||
+            [cls containsString:@"modmenu"] ||
+            [cls containsString:@"floating"]);
 }
 
 static void openTelegramChannel(void) {
     NSURL *url = [NSURL URLWithString:kTelegramURL];
     if (!url) return;
     dispatch_async(dispatch_get_main_queue(), ^{
-        UIApplication *app = [UIApplication sharedApplication];
-        if ([app respondsToSelector:@selector(openURL:options:completionHandler:)]) {
-            [app openURL:url options:@{} completionHandler:nil];
-        } else {
-#pragma clang diagnostic push
-#pragma clang diagnostic ignored "-Wdeprecated-declarations"
-            [app openURL:url];
-#pragma clang diagnostic pop
-        }
+        [[UIApplication sharedApplication] openURL:url options:@{} completionHandler:nil];
     });
 }
 
-// ١. گۆڕینی ناوە کۆنەکان بۆ AshteMobile و دانانی لۆگۆکەت یەکسەر لە چرکەی دروستبووندا
+// ١. گۆڕینی هەموو دەقە کۆنەکان (setText و setAttributedText) بۆ AshteMobile
 static void (*orig_setText)(UILabel *, SEL, NSString *) = NULL;
 static void hooked_setText(UILabel *self, SEL _cmd, NSString *text) {
-    if (text && ([text rangeOfString:@"Check0ver" options:NSCaseInsensitiveSearch].location != NSNotFound ||
-                 [text rangeOfString:@"Checkover" options:NSCaseInsensitiveSearch].location != NSNotFound ||
-                 [text rangeOfString:@"iOSGods" options:NSCaseInsensitiveSearch].location != NSNotFound ||
-                 [text rangeOfString:@"Made for" options:NSCaseInsensitiveSearch].location != NSNotFound ||
-                 [text rangeOfString:@"iGMenu" options:NSCaseInsensitiveSearch].location != NSNotFound)) {
+    if (isOldBrandString(text)) {
         text = kNewTitle;
-
-        dispatch_async(dispatch_get_main_queue(), ^{
-            UIImage *logo = getCustomMenuIcon();
-            UIView *parent = self.superview;
-            if (logo && parent) {
-                for (UIView *sub in parent.subviews) {
-                    if ([sub isKindOfClass:[UIImageView class]]) {
-                        UIImageView *iv = (UIImageView *)sub;
-                        iv.image = logo;
-                        iv.contentMode = UIViewContentModeScaleAspectFit;
-                        iv.layer.cornerRadius = 8.0;
-                        iv.clipsToBounds = YES;
-                    }
-                }
-            }
-        });
     } else if (text && ([text rangeOfString:@"Twitter" options:NSCaseInsensitiveSearch].location != NSNotFound ||
                         [text rangeOfString:@"on X" options:NSCaseInsensitiveSearch].location != NSNotFound ||
                         [text rangeOfString:@"Follow" options:NSCaseInsensitiveSearch].location != NSNotFound)) {
@@ -168,25 +156,44 @@ static void hooked_setText(UILabel *self, SEL _cmd, NSString *text) {
     if (orig_setText) orig_setText(self, _cmd, text);
 }
 
-// ٢. دانانی لۆگۆکەت لەسەر دوگمەی مێنووەکە یەکسەر
+static void (*orig_setAttrText)(UILabel *, SEL, NSAttributedString *) = NULL;
+static void hooked_setAttrText(UILabel *self, SEL _cmd, NSAttributedString *attrText) {
+    if (attrText && isOldBrandString(attrText.string)) {
+        NSMutableAttributedString *m = [attrText mutableCopy];
+        [m replaceCharactersInRange:NSMakeRange(0, m.length) withString:kNewTitle];
+        attrText = m;
+    }
+    if (orig_setAttrText) orig_setAttrText(self, _cmd, attrText);
+}
+
+// ٢. گۆڕینی وێنەی ناو UIImageView و UIButton (ئایکۆنە سەر شاشەکە)
 static void (*orig_setImage)(UIImageView *, SEL, UIImage *) = NULL;
 static void hooked_setImage(UIImageView *self, SEL _cmd, UIImage *image) {
-    if (image && self.superview) {
-        NSString *cls = NSStringFromClass([self class]).lowercaseString ?: @"";
-        NSString *supCls = NSStringFromClass([self.superview class]).lowercaseString ?: @"";
-        if ([cls containsString:@"igmenu"] || [cls containsString:@"check0ver"] || [cls containsString:@"igamegod"] ||
-            [supCls containsString:@"igmenu"] || [supCls containsString:@"check0ver"] || [supCls containsString:@"igamegod"]) {
-            UIImage *logo = getCustomMenuIcon();
-            if (logo) {
-                image = logo;
-                self.contentMode = UIViewContentModeScaleAspectFit;
-            }
+    if (image && (isModClass(self) || isModClass(self.superview) || isModClass(self.superview.superview))) {
+        UIImage *logo = getCustomMenuIcon();
+        if (logo) {
+            image = logo;
+            self.contentMode = UIViewContentModeScaleAspectFit;
+            self.layer.cornerRadius = MIN(self.bounds.size.width, self.bounds.size.height) * 0.25;
+            self.clipsToBounds = YES;
         }
     }
     if (orig_setImage) orig_setImage(self, _cmd, image);
 }
 
-// ٣. گۆڕینی هەموو لینکە کۆنەکان بۆ تێلیگرامەکەت (تەنها کاتێک خۆت دەستی لێ دەدەیت)
+static void (*orig_btnSetImage)(UIButton *, SEL, UIImage *, UIControlState) = NULL;
+static void hooked_btnSetImage(UIButton *self, SEL _cmd, UIImage *image, UIControlState state) {
+    if (image && (isModClass(self) || isModClass(self.superview))) {
+        UIImage *logo = getCustomMenuIcon();
+        if (logo) {
+            image = logo;
+            self.imageView.contentMode = UIViewContentModeScaleAspectFit;
+        }
+    }
+    if (orig_btnSetImage) orig_btnSetImage(self, _cmd, image, state);
+}
+
+// ٣. گۆڕینی لینکەکان بۆ تێلیگرامەکەت
 static void (*orig_openURL_opts)(id, SEL, NSURL *, NSDictionary *, void (^)(BOOL)) = NULL;
 static void hooked_openURL_opts(id self, SEL _cmd, NSURL *url, NSDictionary *options, void (^completion)(BOOL)) {
     NSString *s = url.absoluteString.lowercaseString ?: @"";
@@ -194,15 +201,6 @@ static void hooked_openURL_opts(id self, SEL _cmd, NSURL *url, NSDictionary *opt
         url = [NSURL URLWithString:kTelegramURL];
     }
     if (orig_openURL_opts) orig_openURL_opts(self, _cmd, url, options, completion);
-}
-
-static BOOL (*orig_openURL)(id, SEL, NSURL *) = NULL;
-static BOOL hooked_openURL(id self, SEL _cmd, NSURL *url) {
-    NSString *s = url.absoluteString.lowercaseString ?: @"";
-    if ([s containsString:@"iosgods"] || [s containsString:@"twitter"] || [s containsString:@"x.com"] || [s containsString:@"facebook"] || [s containsString:@"youtube"]) {
-        url = [NSURL URLWithString:kTelegramURL];
-    }
-    return orig_openURL ? orig_openURL(self, _cmd, url) : NO;
 }
 
 static void (*orig_presentVC)(id, SEL, UIViewController *, BOOL, void (^)(void)) = NULL;
@@ -217,10 +215,7 @@ static void hooked_presentVC(id self, SEL _cmd, UIViewController *vcToPresent, B
 
     if ([vcToPresent isKindOfClass:[UIAlertController class]]) {
         UIAlertController *alert = (UIAlertController *)vcToPresent;
-        NSString *t = alert.title ?: @"", *m = alert.message ?: @"";
-        BOOL isModPopup = ([t rangeOfString:@"iOSGods" options:NSCaseInsensitiveSearch].location != NSNotFound ||
-                           [t rangeOfString:@"Check0ver" options:NSCaseInsensitiveSearch].location != NSNotFound ||
-                           [m rangeOfString:@"iOSGods" options:NSCaseInsensitiveSearch].location != NSNotFound);
+        BOOL isModPopup = isOldBrandString(alert.title) || isOldBrandString(alert.message);
         for (UIAlertAction *act in alert.actions) {
             NSString *at = act.title ?: @"";
             if ([at rangeOfString:@"Twitter" options:NSCaseInsensitiveSearch].location != NSNotFound ||
@@ -259,22 +254,25 @@ static void initAshteHook(void) {
         Method mText = class_getInstanceMethod([UILabel class], @selector(setText:));
         if (mText) { orig_setText = (void *)method_getImplementation(mText); method_setImplementation(mText, (IMP)hooked_setText); }
 
+        Method mAttr = class_getInstanceMethod([UILabel class], @selector(setAttributedText:));
+        if (mAttr) { orig_setAttrText = (void *)method_getImplementation(mAttr); method_setImplementation(mAttr, (IMP)hooked_setAttrText); }
+
         Method mImg = class_getInstanceMethod([UIImageView class], @selector(setImage:));
         if (mImg) { orig_setImage = (void *)method_getImplementation(mImg); method_setImplementation(mImg, (IMP)hooked_setImage); }
+
+        Method mBtnImg = class_getInstanceMethod([UIButton class], @selector(setImage:forState:));
+        if (mBtnImg) { orig_btnSetImage = (void *)method_getImplementation(mBtnImg); method_setImplementation(mBtnImg, (IMP)hooked_btnSetImage); }
 
         Method mPres = class_getInstanceMethod([UIViewController class], @selector(presentViewController:animated:completion:));
         if (mPres) { orig_presentVC = (void *)method_getImplementation(mPres); method_setImplementation(mPres, (IMP)hooked_presentVC); }
 
         Method mOpenOpts = class_getInstanceMethod([UIApplication class], @selector(openURL:options:completionHandler:));
         if (mOpenOpts) { orig_openURL_opts = (void *)method_getImplementation(mOpenOpts); method_setImplementation(mOpenOpts, (IMP)hooked_openURL_opts); }
-
-        Method mOpen = class_getInstanceMethod([UIApplication class], @selector(openURL:));
-        if (mOpen) { orig_openURL = (void *)method_getImplementation(mOpen); method_setImplementation(mOpen, (IMP)hooked_openURL); }
     });
 }
 EOF
 
-echo "== Compiling Clean Universal iOS ARM64 Hook (libashte.dylib)"
+echo "== Compiling Crash-Free Universal iOS ARM64 Hook (libashte.dylib)"
 SDK_PATH="$(xcrun --sdk iphoneos --show-sdk-path)"
 xcrun --sdk iphoneos clang -arch arm64 -dynamiclib \
   -isysroot "$SDK_PATH" \
@@ -284,6 +282,7 @@ xcrun --sdk iphoneos clang -arch arm64 -dynamiclib \
   -install_name "@executable_path/Frameworks/libashte.dylib" \
   "$WORK/ashte_hook.m" -o "$WORK/libashte.dylib"
 
+codesign -f -s - "$WORK/libashte.dylib" || true
 cp "$WORK/libashte.dylib" dylib_out/libashte.dylib
 
 if [[ "${DYLIB_ONLY:-false}" == "true" ]]; then
@@ -725,10 +724,104 @@ PY
 
   cp "$APP/Info.plist" "$WORK/plists/${idx}.plist"
 
+  # گۆڕینی ناو و لۆگۆ بە شێوەی سەلامەت لەناو فایلەکاندا
+  python3 - "$APP" "$MENU_ICON" "$MENU_TITLE" <<'PY'
+import sys, os, re, io, base64, struct, zlib
+from PIL import Image
+
+app, icon_path, title = sys.argv[1:4]
+B64 = re.compile(rb'iVBORw0KGgo[A-Za-z0-9+/]{80,}={0,2}')
+MACHO = (b'\xcf\xfa\xed\xfe', b'\xca\xfe\xba\xbe', b'\xbe\xba\xfe\xca')
+
+def chunk(t, d):
+    return struct.pack('>I', len(d)) + t + d + struct.pack('>I', zlib.crc32(t + d) & 0xffffffff)
+
+def png_size(blob):
+    i = blob.find(b'IHDR')
+    if i < 0 or len(blob) < i + 12: return None
+    w, h = struct.unpack('>II', blob[i+4:i+12])
+    return (w, h) if (16 <= w <= 700 and 16 <= h <= 700) else None
+
+def looks_like_mascot(blob):
+    try: im = Image.open(io.BytesIO(blob)).convert('RGBA')
+    except Exception: return False
+    colors = im.convert('RGB').getcolors(maxcolors=1 << 24) or []
+    return len(colors) >= 10
+
+def make_png(target, w, h):
+    src = Image.open(icon_path).convert('RGBA')
+    s = 1.0
+    while True:
+        nw, nh = max(16, int(w * s)), max(16, int(h * s))
+        small = src.resize((nw, nh), Image.LANCZOS)
+        for im in (small, small.quantize(colors=128, method=Image.FASTOCTREE)):
+            buf = io.BytesIO()
+            im.save(buf, 'PNG', optimize=True)
+            b = buf.getvalue()
+            if len(b) == target: return b
+            if len(b) + 20 <= target:
+                pad = target - len(b) - 20
+                return b[:-12] + chunk(b'tEXt', b'Comment\x00' + b'x' * pad) + b[-12:]
+        if nw <= 16: return None
+        s *= 0.85
+
+def same_len(old_str, new_title, enc):
+    o = old_str.encode(enc)
+    unit = 2 if enc == 'utf-16-le' else 1
+    t = new_title.encode(enc)[:len(o)]
+    t = t + (' '.encode(enc)) * ((len(o) - len(t)) // unit)
+    return o, t
+
+NAME_VARIANTS = ("Check0ver Team", "CHECK0VER TEAM", "Check0ver team", "Checkover Team", "Made for iOSGods.com")
+
+for root, _, names in os.walk(app):
+    for n in names:
+        p = os.path.join(root, n)
+        if os.path.islink(p) or not os.path.isfile(p): continue
+        low = n.lower()
+        if not (n.endswith(".dylib") or 'igamegod' in low or 'check0ver' in low or 'checkover' in low): continue
+        with open(p, 'rb') as f: data = f.read()
+        if data[:4] not in MACHO: continue
+        new = bytearray(data)
+        for variant in NAME_VARIANTS:
+            for enc in ('utf-8', 'utf-16-le'):
+                o, r = same_len(variant, title, enc)
+                if o in new:
+                    new = bytearray(bytes(new).replace(o, r))
+        for m in set(B64.findall(data)):
+            try: orig = base64.b64decode(m)
+            except Exception: continue
+            wh = png_size(orig)
+            if wh and looks_like_mascot(orig):
+                png = make_png(len(orig), wh[0], wh[1])
+                if png:
+                    nb = base64.b64encode(png)
+                    if len(nb) == len(m):
+                        new = bytearray(bytes(new).replace(m, nb))
+        pos = 0
+        while True:
+            s_idx = new.find(b'\x89PNG\r\n\x1a\n', pos)
+            if s_idx < 0: break
+            e_idx = new.find(b'IEND\xaeB`\x82', s_idx)
+            if e_idx < 0: break
+            e_idx += 8
+            raw_png = bytes(new[s_idx:e_idx])
+            wh = png_size(raw_png)
+            if wh and looks_like_mascot(raw_png):
+                rep_png = make_png(len(raw_png), wh[0], wh[1])
+                if rep_png and len(rep_png) == len(raw_png):
+                    new[s_idx:e_idx] = rep_png
+            pos = e_idx
+        if bytes(new) != data:
+            with open(p, 'wb') as f: f.write(bytes(new))
+            os.system(f'codesign -f -s - "{p}" >/dev/null 2>&1 || true')
+PY
+
   mkdir -p "$APP/Frameworks"
   cp "$WORK/libashte.dylib" "$APP/Frameworks/libashte.dylib"
   resize "$MENU_ICON" 120 120 "$APP/ashte_menu_icon.png"
 
+  # تەنها لە باینەری سەرەکی یارییەکەدا دایلبەکە زیاد دەکەین (نەک هەموو دایلبەکان تا کراش نەکات)
   python3 - "$APP" <<'PY'
 import os, sys, plistlib, lief
 
@@ -736,31 +829,19 @@ app = sys.argv[1]
 with open(os.path.join(app, "Info.plist"), "rb") as f:
     main_exe = plistlib.load(f).get("CFBundleExecutable", "")
 
-targets = []
-for root, _, names in os.walk(app):
-    for n in names:
-        if n in ("libashte.dylib", "CydiaSubstrate.dylib", "libsubstitute.dylib"):
-            continue
-        if n.endswith(".dylib") or n == "iGameGod":
-            targets.append(os.path.join(root, n))
-
 main_path = os.path.join(app, main_exe)
-if os.path.isfile(main_path) and main_path not in targets:
-    targets.append(main_path)
-
-for t in targets:
-    rel = os.path.relpath(t, app)
+if os.path.isfile(main_path):
     try:
-        fat = lief.MachO.parse(t)
+        fat = lief.MachO.parse(main_path)
         if fat:
             for b in fat:
-                if any(getattr(l, "name", "") == "@executable_path/Frameworks/libashte.dylib" for l in b.libraries):
-                    continue
-                b.add_library("@executable_path/Frameworks/libashte.dylib")
-            fat.write(t)
-            print(f"  Injected @executable_path/Frameworks/libashte.dylib -> {rel}")
+                if not any(getattr(l, "name", "") == "@executable_path/Frameworks/libashte.dylib" for l in b.libraries):
+                    b.add_library("@executable_path/Frameworks/libashte.dylib")
+            fat.write(main_path)
+            os.system(f'codesign -f -s - "{main_path}" >/dev/null 2>&1 || true')
+            print(f"  Injected safely into {main_exe}")
     except Exception as e:
-        print(f"  Skipped {rel}: {e}")
+        print(f"  Error injecting {main_exe}: {e}")
 PY
 
   (cd "$T" && zip -qry "$WORK/out/$CLEAN" Payload)
