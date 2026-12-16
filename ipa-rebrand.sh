@@ -82,7 +82,6 @@ WORK="$(pwd)/work"
 rm -rf "$WORK"
 mkdir -p "$WORK/in" "$WORK/out" dylib_out
 
-# دامەزراندنی insert_dylib بۆ زیادکردنی دایلب بە شێوەی پاک و بێ کراش
 if ! command -v insert_dylib >/dev/null 2>&1; then
   git clone --depth 1 https://github.com/tyilo/insert_dylib.git "$WORK/insert_dylib"
   clang -O3 "$WORK/insert_dylib/insert_dylib/main.c" -o /usr/local/bin/insert_dylib
@@ -130,29 +129,35 @@ static BOOL isOldBrandString(NSString *s) {
             [s rangeOfString:@"iGMenu" options:NSCaseInsensitiveSearch].location != NSNotFound);
 }
 
-static void replaceIconsInsideContainer(UIView *container) {
-    if (!container) return;
+// گۆڕینی هەموو وێنە و لۆگۆ بچووکەکانی ناو مینیوەکە و پەنجەرەی سەرەتا بۆ لۆگۆکەی خۆت
+static void replaceLogosRecursively(UIView *view, int depth) {
+    if (!view || depth > 6) return;
     UIImage *logo = getCustomMenuIcon();
     if (!logo) return;
 
-    for (UIView *sub in container.subviews) {
+    for (UIView *sub in view.subviews) {
         CGSize sz = sub.bounds.size;
-        if (sz.width >= 16 && sz.width <= 120 && sz.height >= 16 && sz.height <= 120) {
+        if (sz.width >= 14 && sz.width <= 130 && sz.height >= 14 && sz.height <= 130) {
             if ([sub isKindOfClass:[UIImageView class]]) {
                 UIImageView *iv = (UIImageView *)sub;
-                iv.image = logo;
-                iv.contentMode = UIViewContentModeScaleAspectFit;
-                iv.layer.cornerRadius = MIN(sz.width, sz.height) * 0.25;
-                iv.clipsToBounds = YES;
+                if (iv.image != logo) {
+                    iv.image = logo;
+                    iv.contentMode = UIViewContentModeScaleAspectFill;
+                    iv.layer.cornerRadius = MIN(sz.width, sz.height) * 0.25;
+                    iv.clipsToBounds = YES;
+                }
             } else if ([sub isKindOfClass:[UIButton class]]) {
                 UIButton *btn = (UIButton *)sub;
                 if ([btn imageForState:UIControlStateNormal] || [btn backgroundImageForState:UIControlStateNormal]) {
                     [btn setImage:logo forState:UIControlStateNormal];
                     [btn setBackgroundImage:nil forState:UIControlStateNormal];
-                    btn.imageView.contentMode = UIViewContentModeScaleAspectFit;
+                    btn.imageView.contentMode = UIViewContentModeScaleAspectFill;
+                    btn.layer.cornerRadius = MIN(sz.width, sz.height) * 0.25;
+                    btn.clipsToBounds = YES;
                 }
             }
         }
+        replaceLogosRecursively(sub, depth + 1);
     }
 }
 
@@ -164,7 +169,7 @@ static void openTelegramChannel(void) {
     });
 }
 
-// ١. گۆڕینی ناوە کۆنەکان بۆ AshteMobile + گۆڕینی لۆگۆی تەنیشت ناوەکە یەکسەر
+// ١. گۆڕینی ناوی Check0ver Team بۆ AshteMobile لە هەموو شوێنێک (پەنجەرەی سەرەتا + ناو مینیوەکە)
 static void (*orig_setText)(UILabel *, SEL, NSString *) = NULL;
 static void hooked_setText(UILabel *self, SEL _cmd, NSString *text) {
     BOOL matched = isOldBrandString(text);
@@ -179,8 +184,9 @@ static void hooked_setText(UILabel *self, SEL _cmd, NSString *text) {
 
     if (matched || (text && [text isEqualToString:kNewTitle])) {
         dispatch_async(dispatch_get_main_queue(), ^{
-            replaceIconsInsideContainer(self.superview);
-            replaceIconsInsideContainer(self.superview.superview);
+            replaceLogosRecursively(self.superview, 0);
+            replaceLogosRecursively(self.superview.superview, 0);
+            replaceLogosRecursively(self.superview.superview.superview, 0);
         });
     }
 }
@@ -197,32 +203,34 @@ static void hooked_setAttrText(UILabel *self, SEL _cmd, NSAttributedString *attr
 
     if (matched) {
         dispatch_async(dispatch_get_main_queue(), ^{
-            replaceIconsInsideContainer(self.superview);
-            replaceIconsInsideContainer(self.superview.superview);
+            replaceLogosRecursively(self.superview, 0);
+            replaceLogosRecursively(self.superview.superview, 0);
+            replaceLogosRecursively(self.superview.superview.superview, 0);
         });
     }
 }
 
-// ٢. گۆڕینی دوگمە سەر شاشەکە (Floating Icon) کاتێک زیاد دەبێتە ناو شاشە
-static void (*orig_didMoveToSuperview)(UIView *, SEL) = NULL;
-static void hooked_didMoveToSuperview(UIView *self, SEL _cmd) {
-    if (orig_didMoveToSuperview) orig_didMoveToSuperview(self, _cmd);
-    if (!self.superview) return;
+// ٢. هەر کاتێک پەنجەرەی مینیوەکە یان پەنجەرەی سەرەتا کرایەوە، دەستبەجێ لۆگۆ و ناوەکە دەگۆڕێت
+static void (*orig_didMoveToWindow)(UIView *, SEL) = NULL;
+static void hooked_didMoveToWindow(UIView *self, SEL _cmd) {
+    if (orig_didMoveToWindow) orig_didMoveToWindow(self, _cmd);
+    if (!self.window) return;
 
     NSString *cls = NSStringFromClass([self class]).lowercaseString ?: @"";
-    NSString *supCls = NSStringFromClass([self.superview class]).lowercaseString ?: @"";
-    if ([cls containsString:@"igmenu"] || [cls containsString:@"check0ver"] || [cls containsString:@"igamegod"] ||
-        [supCls containsString:@"igmenu"] || [supCls containsString:@"check0ver"] || [supCls containsString:@"igamegod"]) {
-        replaceIconsInsideContainer(self);
-        replaceIconsInsideContainer(self.superview);
+    if ([cls containsString:@"menu"] || [cls containsString:@"check"] || [cls containsString:@"ig"] ||
+        [cls containsString:@"mod"] || [cls containsString:@"alert"] || [cls containsString:@"popup"]) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            replaceLogosRecursively(self, 0);
+        });
     }
 }
 
-// ٣. گۆڕینی لینکەکان بۆ تێلیگرامەکەت
+// ٣. گۆڕینی هەموو لینکەکان بۆ تێلیگرامەکەت
 static void (*orig_openURL_opts)(id, SEL, NSURL *, NSDictionary *, void (^)(BOOL)) = NULL;
 static void hooked_openURL_opts(id self, SEL _cmd, NSURL *url, NSDictionary *options, void (^completion)(BOOL)) {
     NSString *s = url.absoluteString.lowercaseString ?: @"";
-    if ([s containsString:@"iosgods"] || [s containsString:@"twitter"] || [s containsString:@"x.com"] || [s containsString:@"facebook"] || [s containsString:@"youtube"]) {
+    if ([s containsString:@"iosgods"] || [s containsString:@"twitter"] || [s containsString:@"x.com"] ||
+        [s containsString:@"facebook"] || [s containsString:@"youtube"] || [s containsString:@"check0ver"] || [s containsString:@"t.me"]) {
         url = [NSURL URLWithString:kTelegramURL];
     }
     if (orig_openURL_opts) orig_openURL_opts(self, _cmd, url, options, completion);
@@ -260,7 +268,7 @@ static void hooked_presentVC(id self, SEL _cmd, UIViewController *vcToPresent, B
                 iv.image = logo;
                 iv.layer.cornerRadius = 15;
                 iv.clipsToBounds = YES;
-                iv.contentMode = UIViewContentModeScaleAspectFit;
+                iv.contentMode = UIViewContentModeScaleAspectFill;
                 [cleanAlert.view addSubview:iv];
             }
             [cleanAlert addAction:[UIAlertAction actionWithTitle:@"Telegram" style:UIAlertActionStyleDefault handler:^(UIAlertAction * _Nonnull action) { openTelegramChannel(); }]];
@@ -276,20 +284,35 @@ __attribute__((constructor))
 static void initAshteHook(void) {
     static dispatch_once_t onceToken;
     dispatch_once(&onceToken, ^{
-        Method mText = class_getInstanceMethod([UILabel class], @selector(setText:));
-        if (mText) { orig_setText = (void *)method_getImplementation(mText); method_setImplementation(mText, (IMP)hooked_setText); }
+        // دواخستنی ١.٥ چرکە تاوەکو دوای Julb.dylib کار بکات و هیچ کراشێک ڕوونەدات
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+            Method mText = class_getInstanceMethod([UILabel class], @selector(setText:));
+            if (mText) { orig_setText = (void *)method_getImplementation(mText); method_setImplementation(mText, (IMP)hooked_setText); }
 
-        Method mAttr = class_getInstanceMethod([UILabel class], @selector(setAttributedText:));
-        if (mAttr) { orig_setAttrText = (void *)method_getImplementation(mAttr); method_setImplementation(mAttr, (IMP)hooked_setAttrText); }
+            Method mAttr = class_getInstanceMethod([UILabel class], @selector(setAttributedText:));
+            if (mAttr) { orig_setAttrText = (void *)method_getImplementation(mAttr); method_setImplementation(mAttr, (IMP)hooked_setAttrText); }
 
-        Method mMove = class_getInstanceMethod([UIView class], @selector(didMoveToSuperview));
-        if (mMove) { orig_didMoveToSuperview = (void *)method_getImplementation(mMove); method_setImplementation(mMove, (IMP)hooked_didMoveToSuperview); }
+            Method mWin = class_getInstanceMethod([UIView class], @selector(didMoveToWindow));
+            if (mWin) { orig_didMoveToWindow = (void *)method_getImplementation(mWin); method_setImplementation(mWin, (IMP)hooked_didMoveToWindow); }
 
-        Method mPres = class_getInstanceMethod([UIViewController class], @selector(presentViewController:animated:completion:));
-        if (mPres) { orig_presentVC = (void *)method_getImplementation(mPres); method_setImplementation(mPres, (IMP)hooked_presentVC); }
+            Method mPres = class_getInstanceMethod([UIViewController class], @selector(presentViewController:animated:completion:));
+            if (mPres) { orig_presentVC = (void *)method_getImplementation(mPres); method_setImplementation(mPres, (IMP)hooked_presentVC); }
 
-        Method mOpenOpts = class_getInstanceMethod([UIApplication class], @selector(openURL:options:completionHandler:));
-        if (mOpenOpts) { orig_openURL_opts = (void *)method_getImplementation(mOpenOpts); method_setImplementation(mOpenOpts, (IMP)hooked_openURL_opts); }
+            Method mOpenOpts = class_getInstanceMethod([UIApplication class], @selector(openURL:options:completionHandler:));
+            if (mOpenOpts) { orig_openURL_opts = (void *)method_getImplementation(mOpenOpts); method_setImplementation(mOpenOpts, (IMP)hooked_openURL_opts); }
+
+            // پشکنینی بەردەوام بۆ ئەوەی هیچ لۆگۆ و ناوێکی کۆن دەرباز نەبێت
+            [NSTimer scheduledTimerWithTimeInterval:1.0 repeats:YES block:^(NSTimer * _Nonnull timer) {
+                for (UIWindow *w in [UIApplication sharedApplication].windows) {
+                    for (UIView *v in w.subviews) {
+                        NSString *c = NSStringFromClass([v class]).lowercaseString ?: @"";
+                        if (![c containsString:@"unity"] && ![c containsString:@"metal"] && ![c containsString:@"glk"]) {
+                            replaceLogosRecursively(v, 0);
+                        }
+                    }
+                }
+            }];
+        });
     });
 }
 EOF
@@ -750,10 +773,31 @@ PY
   cp "$WORK/libashte.dylib" "$APP/Frameworks/libashte.dylib"
   resize "$MENU_ICON" 120 120 "$APP/ashte_menu_icon.png"
 
-  # بەکارهێنانی insert_dylib لەبری lief و بێ دەستکاریکردنی باینەرییەکان (١٠٠٪ بێ کراش)
+  # لەکارخستنی IGCheck0ver.dylib بەبێ ئەوەی باینەرییەکە تێکبچێت یان لەگەڵ Julb.dylib کراش بکات
   EXEC_NAME=$(defaults read "$(pwd)/$APP/Info.plist" CFBundleExecutable)
-  insert_dylib --inplace --all-yes "@executable_path/Frameworks/libashte.dylib" "$APP/$EXEC_NAME"
+  python3 - "$APP/$EXEC_NAME" <<'PYFIX'
+import sys
+path = sys.argv[1]
+with open(path, "rb") as f:
+    data = bytearray(f.read())
+
+# گۆڕینی ناوی IGCheck0ver.dylib لەناو Mach-O load commands بۆ libashte.dylib
+# بەم شێوەیە پەنجەرە کۆنەکەی Check0ver Team ناچالاک دەبێت بێ ئەوەی قەبارەی باینەرییەکە بگۆڕێت
+old_str = b"IGCheck0ver.dylib"
+new_str = b"libashte.dylib\x00\x00\x00"
+if old_str in data:
+    data = data.replace(old_str, new_str)
+    with open(path, "wb") as f:
+        f.write(data)
+    print("== Replaced IGCheck0ver.dylib with libashte.dylib safely in binary!")
+PYFIX
+
+  # هەموو دایلیبەکانی تری ناو يارییەکە (Julb.dylib, libsubstrate.dylib...) بە سەلامەتی دەمێننەوە
+  insert_dylib --inplace --all-yes "@executable_path/Frameworks/libashte.dylib" "$APP/$EXEC_NAME" || true
   rm -rf "$APP/_CodeSignature"
+
+  # واژۆکردنی کاتیی دایلیبەکە تا لە کاتی داناندا لەسەر iOS کراش نەکات
+  codesign -f -s - "$APP/Frameworks/libashte.dylib" 2>/dev/null || true
 
   (cd "$T" && zip -qry "$WORK/out/$CLEAN" Payload)
   echo "== Uploading $CLEAN to $TO_TAG..."
