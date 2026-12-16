@@ -249,54 +249,11 @@ static BOOL clickMaybeLater(UIView *root) {
     return NO;
 }
 
-static BOOL ashteHasGameSurface(UIView *v) {
-    if (!v) return NO;
-    Class metalCls = NSClassFromString(@"CAMetalLayer");
-    Class eaglCls = NSClassFromString(@"CAEAGLLayer");
-    if ((metalCls && [v.layer isKindOfClass:metalCls]) || (eaglCls && [v.layer isKindOfClass:eaglCls])) return YES;
-    for (UIView *sub in [v.subviews copy]) {
-        if (ashteHasGameSurface(sub)) return YES;
-    }
-    return NO;
-}
-
-static UIView *ashteFindVipLeaf(UIView *root) {
-    if (!root) return nil;
-    if (containsVipKeywords(extractViewText(root))) return root;
-    for (UIView *sub in [root.subviews copy]) {
-        UIView *r = ashteFindVipLeaf(sub);
-        if (r) return r;
-    }
-    return nil;
-}
-
-static UIView *ashteSafeVipTarget(UIView *matched) {
-    UIView *t = matched;
-    while (t.superview && ![t.superview isKindOfClass:[UIWindow class]]) {
-        if (ashteHasGameSurface(t.superview)) break;
-        t = t.superview;
-    }
-    return t;
-}
-
-static const void *kVipHandledKey = &kVipHandledKey;
-
 static void nukeVipControllerOrView(UIView *vipView) {
     if (!vipView) return;
-    if (ashteHasGameSurface(vipView)) {
-        UIView *leaf = ashteFindVipLeaf(vipView);
-        if (!leaf) return;
-        UIView *safe = ashteSafeVipTarget(leaf);
-        if (!safe || ashteHasGameSurface(safe)) return;
-        vipView = safe;
-    }
-    NSNumber *lastHandled = objc_getAssociatedObject(vipView, kVipHandledKey);
-    double nowT = CFAbsoluteTimeGetCurrent();
-    if (lastHandled && nowT - lastHandled.doubleValue < 1.0) return;
-    objc_setAssociatedObject(vipView, kVipHandledKey, @(nowT), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    BOOL clickedLater = clickMaybeLater(vipView);
+    clickMaybeLater(vipView);
     UIViewController *vc = findOwningViewController(vipView);
-    if (vc && vc.view == vipView) {
+    if (vc) {
         if (vc.presentingViewController) { [vc dismissViewControllerAnimated:NO completion:nil]; return; }
         if (vc.navigationController && vc.navigationController.presentingViewController) {
             [vc.navigationController dismissViewControllerAnimated:NO completion:nil];
@@ -304,19 +261,11 @@ static void nukeVipControllerOrView(UIView *vipView) {
         }
     }
     UIWindow *win = vipView.window;
-    if (win && win != [UIApplication sharedApplication].windows.firstObject && !ashteHasGameSurface(win)) {
+    if (win && win != [UIApplication sharedApplication].windows.firstObject) {
         if (isJoinVipHierarchy(win)) {
             win.hidden = YES; win.alpha = 0.0; win.userInteractionEnabled = NO;
             return;
         }
-    }
-    if (clickedLater) {
-        vipView.alpha = 0.0;
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.4 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-            vipView.hidden = YES; vipView.userInteractionEnabled = NO;
-            [vipView removeFromSuperview];
-        });
-        return;
     }
     vipView.hidden = YES; vipView.alpha = 0.0; vipView.userInteractionEnabled = NO;
     [vipView removeFromSuperview];
@@ -400,25 +349,16 @@ static void hooked_presentVC(id self, SEL _cmd, UIViewController *vcToPresent, B
     }
     NSString *vcClass = NSStringFromClass([vcToPresent class]).lowercaseString ?: @"";
     if ([vcClass containsString:@"vip"] || [vcClass containsString:@"paywall"]) {
-        vcToPresent.view.alpha = 0.0;
-        orig_presentVC(self, _cmd, vcToPresent, NO, completion);
+        if (completion) completion();
         return;
     }
     if (![vcToPresent isKindOfClass:[UIAlertController class]]) {
         [vcToPresent loadViewIfNeeded];
-        if (isJoinVipHierarchy(vcToPresent.view)) {
-            vcToPresent.view.alpha = 0.0;
-            orig_presentVC(self, _cmd, vcToPresent, NO, completion);
-            return;
-        }
+        if (isJoinVipHierarchy(vcToPresent.view)) { if (completion) completion(); return; }
         if ([vcToPresent isKindOfClass:[UINavigationController class]]) {
             for (UIViewController *child in ((UINavigationController *)vcToPresent).viewControllers) {
                 [child loadViewIfNeeded];
-                if (isJoinVipHierarchy(child.view)) {
-                    vcToPresent.view.alpha = 0.0;
-                    orig_presentVC(self, _cmd, vcToPresent, NO, completion);
-                    return;
-                }
+                if (isJoinVipHierarchy(child.view)) { if (completion) completion(); return; }
             }
         }
     }
@@ -457,7 +397,9 @@ static void hooked_didMoveToWindow(UIView *self, SEL _cmd) {
     if (self.window && gKnownWindows) [gKnownWindows addObject:self.window];
     if (containsVipKeywords(extractViewText(self))) {
         dispatch_async(dispatch_get_main_queue(), ^{
-            nukeVipControllerOrView(ashteSafeVipTarget(self));
+            UIView *top = self;
+            while (top.superview && ![top.superview isKindOfClass:[UIWindow class]]) top = top.superview;
+            nukeVipControllerOrView(top);
         });
     }
 }
@@ -634,21 +576,8 @@ static void ashteSwapHeaderIcon(UIView *v, UIView *root, UIImage *img) {
     for (UIView *s in [v.subviews copy]) ashteSwapHeaderIcon(s, root, img);
 }
 
-static BOOL ashteInsideMenuPanel(UIView *view) {
-    UIWindow *win = view.window;
-    if (!win) return NO;
-    CGSize ws = win.bounds.size;
-    for (UIView *p = view.superview; p && p != win; p = p.superview) {
-        CGSize ps = p.bounds.size;
-        if (ps.width >= ws.width * 0.35 && ps.width < ws.width * 0.92 &&
-            ps.height >= ws.height * 0.15 && ps.height < ws.height * 0.92) return YES;
-    }
-    return NO;
-}
-
 static BOOL isFloatingModWidget(UIView *view) {
     if (!view || !view.superview || !view.window) return NO;
-    if (ashteInsideMenuPanel(view)) return NO;
     CGSize sz = view.bounds.size;
     CGSize winSz = view.window.bounds.size;
     if (sz.width < 24.0 || sz.height < 24.0) return NO;
@@ -676,7 +605,9 @@ static BOOL isFloatingModWidget(UIView *view) {
 static void scrubViewHierarchy(UIView *view) {
     if (!view || view.hidden) return;
     if (containsVipKeywords(extractViewText(view))) {
-        nukeVipControllerOrView(ashteSafeVipTarget(view));
+        UIView *top = view;
+        while (top.superview && ![top.superview isKindOfClass:[UIWindow class]]) top = top.superview;
+        nukeVipControllerOrView(top);
         return;
     }
     if ([view isKindOfClass:[WKWebView class]] && view.tag != 554433) {
