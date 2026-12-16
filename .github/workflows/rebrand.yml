@@ -55,9 +55,6 @@ jobs:
       - name: Install Pillow & LIEF
         run: pip3 install --break-system-packages --quiet pillow lief
 
-      - name: Apply performance fix to hook
-        run: python3 apply_fix2.py ipa-rebrand.sh
-
       - name: Run script
         env:
           GH_TOKEN: ${{ github.token }}
