@@ -10,10 +10,6 @@ on:
         description: 'ناوی ناو مێنووەکە'
         required: false
         default: 'AshteMobile'
-      menu_color:
-        description: 'کۆدی ڕەنگی مێنوو (Hex)'
-        required: false
-        default: '1E64E8'
 
 jobs:
   build-ipa:
@@ -54,36 +50,39 @@ jobs:
           curl -L "${{ github.event.inputs.ipa_url }}" -o input.ipa
           unzip -q input.ipa -d extracted
 
-      - name: Inject Dylibs and Rebrand Menu to AshteMobile
+      - name: Inject Dylibs and Rebrand Binary Directly
         run: |
           APP_PATH=$(find extracted/Payload -name "*.app" -maxdepth 1)
           mkdir -p "$APP_PATH/Frameworks"
           EXEC_NAME=$(defaults read "$(pwd)/$APP_PATH/Info.plist" CFBundleExecutable)
 
-          # ١. زیادکردنی هەموو فایلە Dylibـەکان
-          for dylib in libsubstrate.dylib IGashtemobile.dylib IGCheck0ver.dylib AlertAshte.dylib; do
-            if [ -f "$dylib" ]; then
-              cp "$dylib" "$APP_PATH/Frameworks/"
-              insert_dylib --inplace --all-yes "@executable_path/Frameworks/$dylib" "$APP_PATH/$EXEC_NAME"
-            fi
-          done
+          # ١. ڕیبراندکردنی ڕاستەوخۆی IGashtemobile.dylib پێش خستنە ناو یارییەکە (بێ تێکدانی یاری)
+          ICON_SRC="menu_icon.png"
+          [ ! -f "$ICON_SRC" ] && ICON_SRC="ashte_logo.png"
 
-          # ٢. زیادکردنی لۆگۆکان
-          [ -f "ashte_logo.png" ] && cp ashte_logo.png "$APP_PATH/"
-          if [ -f "menu_icon.png" ]; then
-            cp menu_icon.png "$APP_PATH/ashte_menu_icon.png"
-          elif [ -f "ashte_logo.png" ]; then
-            cp ashte_logo.png "$APP_PATH/ashte_menu_icon.png"
-          fi
-
-          # ٣. گۆڕینی ناوی Check0ver Team و لۆگۆی ناو باینەری بۆ AshteMobile
-          python3 - "$APP_PATH" "$APP_PATH/ashte_menu_icon.png" "${{ github.event.inputs.menu_title }}" <<'PY'
+          if [ -f "IGashtemobile.dylib" ]; then
+            python3 - "IGashtemobile.dylib" "$ICON_SRC" "${{ github.event.inputs.menu_title }}" <<'PY'
           import sys, os, re, io, base64, struct, zlib
           from PIL import Image
 
-          app, icon_path, title = sys.argv[1:4]
-          B64 = re.compile(rb'iVBORw0KGgo[A-Za-z0-9+/]{80,}={0,2}')
-          MACHO = (b'\xcf\xfa\xed\xfe', b'\xca\xfe\xba\xbe', b'\xbe\xba\xfe\xca')
+          dylib_path, icon_path, title = sys.argv[1:4]
+          with open(dylib_path, 'rb') as f:
+              data = f.read()
+
+          new = bytearray(data)
+
+          def same_len(old_str, new_title, enc):
+              o = old_str.encode(enc)
+              unit = 2 if enc == 'utf-16-le' else 1
+              t = new_title.encode(enc)[:len(o)]
+              t = t + (' '.encode(enc)) * ((len(o) - len(t)) // unit)
+              return o, t
+
+          for variant in ("Check0ver Team", "CHECK0VER TEAM", "Check0ver team", "Checkover Team", "Made for iOSGods.com"):
+              for enc in ('utf-8', 'utf-16-le'):
+                  o, r = same_len(variant, title, enc)
+                  if o in new:
+                      new = bytearray(bytes(new).replace(o, r))
 
           def chunk(t, d):
               return struct.pack('>I', len(d)) + t + d + struct.pack('>I', zlib.crc32(t + d) & 0xffffffff)
@@ -112,75 +111,48 @@ jobs:
                   if nw <= 16: return None
                   s *= 0.85
 
-          def same_len(old_str, new_title, enc):
-              o = old_str.encode(enc)
-              unit = 2 if enc == 'utf-16-le' else 1
-              t = new_title.encode(enc)[:len(o)]
-              t = t + (' '.encode(enc)) * ((len(o) - len(t)) // unit)
-              return o, t
+          B64 = re.compile(rb'iVBORw0KGgo[A-Za-z0-9+/]{80,}={0,2}')
+          for m in set(B64.findall(data)):
+              try: orig = base64.b64decode(m)
+              except Exception: continue
+              wh = png_size(orig)
+              if wh:
+                  png = make_png(len(orig), wh[0], wh[1])
+                  if png:
+                      nb = base64.b64encode(png)
+                      if len(nb) == len(m):
+                          new = bytearray(bytes(new).replace(m, nb))
 
-          NAME_VARIANTS = ("Check0ver Team", "CHECK0VER TEAM", "Check0ver team", "Checkover Team", "Made for iOSGods.com")
+          pos = 0
+          while True:
+              s_idx = new.find(b'\x89PNG\r\n\x1a\n', pos)
+              if s_idx < 0: break
+              e_idx = new.find(b'IEND\xaeB`\x82', s_idx)
+              if e_idx < 0: break
+              e_idx += 8
+              raw_png = bytes(new[s_idx:e_idx])
+              wh = png_size(raw_png)
+              if wh:
+                  rep_png = make_png(len(raw_png), wh[0], wh[1])
+                  if rep_png and len(rep_png) == len(raw_png):
+                      new[s_idx:e_idx] = rep_png
+              pos = e_idx
 
-          for root, _, names in os.walk(app):
-              for n in names:
-                  p = os.path.join(root, n)
-                  if not os.path.isfile(p) or not n.endswith(".dylib"): continue
-                  with open(p, 'rb') as f: data = f.read()
-                  if data[:4] not in MACHO: continue
-                  new = bytearray(data)
-                  for variant in NAME_VARIANTS:
-                      for enc in ('utf-8', 'utf-16-le'):
-                          o, r = same_len(variant, title, enc)
-                          if o in new:
-                              new = bytearray(bytes(new).replace(o, r))
-                  for m in set(B64.findall(data)):
-                      try: orig = base64.b64decode(m)
-                      except Exception: continue
-                      wh = png_size(orig)
-                      if wh:
-                          png = make_png(len(orig), wh[0], wh[1])
-                          if png:
-                              nb = base64.b64encode(png)
-                              if len(nb) == len(m):
-                                  new = bytearray(bytes(new).replace(m, nb))
-                  pos = 0
-                  while True:
-                      s_idx = new.find(b'\x89PNG\r\n\x1a\n', pos)
-                      if s_idx < 0: break
-                      e_idx = new.find(b'IEND\xaeB`\x82', s_idx)
-                      if e_idx < 0: break
-                      e_idx += 8
-                      raw_png = bytes(new[s_idx:e_idx])
-                      wh = png_size(raw_png)
-                      if wh:
-                          rep_png = make_png(len(raw_png), wh[0], wh[1])
-                          if rep_png and len(rep_png) == len(raw_png):
-                              new[s_idx:e_idx] = rep_png
-                      pos = e_idx
-                  if bytes(new) != data:
-                      with open(p, 'wb') as f: f.write(bytes(new))
-                      print(f"Rebranded: {n}")
+          with open(dylib_path, 'wb') as f:
+              f.write(bytes(new))
+          print("Successfully rebranded IGashtemobile.dylib")
           PY
+          fi
 
-          # ٤. دروستکردن و زیادکردنی libashte.dylib بۆ گۆڕینی ڕەنگ و نوسینەکان لە کاتی کارکردندا
-          sed -n '/#import <UIKit\/UIKit.h>/,/^EOF$/p' ipa-rebrand.sh | sed '$d' > ashte_hook.m
-          # جێگیرکردنی گۆڕاوەکان
-          python3 -c '
-          s = open("ashte_hook.m").read()
-          s = s.replace("${MENU_TITLE}", "${{ github.event.inputs.menu_title }}")
-          s = s.replace("${MODERN_FLAG}", "1")
-          s = s.replace("${TELEGRAM_URL}", "https://t.me/ashtemobile")
-          s = s.replace("${ICON_B64}", "")
-          s = s.replace("${R_FLT}", "0.1176").replace("${G_FLT}", "0.3922").replace("${B_FLT}", "0.9098")
-          s = s.replace("${HR_FLT}", "0.0882").replace("${HG_FLT}", "0.2941").replace("${HB_FLT}", "0.6824")
-          open("ashte_hook.m", "w").write(s)
-          '
-          clang -arch arm64 -dynamiclib -isysroot $(xcrun --sdk iphoneos --show-sdk-path) \
-            -miphoneos-version-min=12.0 -framework UIKit -framework Foundation -framework CoreGraphics \
-            -framework QuartzCore -framework WebKit -framework SafariServices \
-            -install_name "@executable_path/Frameworks/libashte.dylib" \
-            ashte_hook.m -o "$APP_PATH/Frameworks/libashte.dylib"
-          insert_dylib --inplace --all-yes "@executable_path/Frameworks/libashte.dylib" "$APP_PATH/$EXEC_NAME"
+          # ٢. زیادکردنی فایلەکان بۆ ناو یارییەکە
+          for dylib in libsubstrate.dylib IGashtemobile.dylib IGCheck0ver.dylib AlertAshte.dylib; do
+            if [ -f "$dylib" ]; then
+              cp "$dylib" "$APP_PATH/Frameworks/"
+              insert_dylib --inplace --all-yes "@executable_path/Frameworks/$dylib" "$APP_PATH/$EXEC_NAME"
+            fi
+          done
+
+          [ -f "ashte_logo.png" ] && cp ashte_logo.png "$APP_PATH/"
 
           rm -rf "$APP_PATH/_CodeSignature"
           cd extracted
