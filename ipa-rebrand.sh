@@ -129,9 +129,24 @@ static BOOL isOldBrandString(NSString *s) {
             [s rangeOfString:@"iGMenu" options:NSCaseInsensitiveSearch].location != NSNotFound);
 }
 
-// گۆڕینی هەموو وێنە و لۆگۆ بچووکەکانی ناو مینیوەکە و پەنجەرەی سەرەتا بۆ لۆگۆکەی خۆت
-static void replaceLogosRecursively(UIView *view, int depth) {
-    if (!view || depth > 6) return;
+static BOOL isModMenuView(UIView *v) {
+    UIView *curr = v;
+    int levels = 0;
+    while (curr && levels < 7) {
+        NSString *cls = NSStringFromClass([curr class]).lowercaseString ?: @"";
+        if ([cls containsString:@"menu"] || [cls containsString:@"check"] || [cls containsString:@"ig"] ||
+            [cls containsString:@"mod"] || [cls containsString:@"hack"] || [cls containsString:@"alert"] ||
+            [cls containsString:@"popup"] || [cls containsString:@"toast"] || [cls containsString:@"banner"]) {
+            return YES;
+        }
+        curr = curr.superview;
+        levels++;
+    }
+    return NO;
+}
+
+static void forceLogoOnContainer(UIView *view, int depth) {
+    if (!view || depth > 5) return;
     UIImage *logo = getCustomMenuIcon();
     if (!logo) return;
 
@@ -140,7 +155,7 @@ static void replaceLogosRecursively(UIView *view, int depth) {
         if (sz.width >= 14 && sz.width <= 130 && sz.height >= 14 && sz.height <= 130) {
             if ([sub isKindOfClass:[UIImageView class]]) {
                 UIImageView *iv = (UIImageView *)sub;
-                if (iv.image != logo) {
+                if (iv.image && iv.image != logo) {
                     iv.image = logo;
                     iv.contentMode = UIViewContentModeScaleAspectFill;
                     iv.layer.cornerRadius = MIN(sz.width, sz.height) * 0.25;
@@ -157,7 +172,7 @@ static void replaceLogosRecursively(UIView *view, int depth) {
                 }
             }
         }
-        replaceLogosRecursively(sub, depth + 1);
+        forceLogoOnContainer(sub, depth + 1);
     }
 }
 
@@ -169,7 +184,25 @@ static void openTelegramChannel(void) {
     });
 }
 
-// ١. گۆڕینی ناوی Check0ver Team بۆ AshteMobile لە هەموو شوێنێک (پەنجەرەی سەرەتا + ناو مینیوەکە)
+// ١. گرتنی ڕاستەوخۆی دانانی وێنە لەناو هەر UIImageView ـێک (یەکسەر لە چرکەی سفرەوە!)
+static void (*orig_setImage)(UIImageView *, SEL, UIImage *) = NULL;
+static void hooked_setImage(UIImageView *self, SEL _cmd, UIImage *image) {
+    UIImage *logo = getCustomMenuIcon();
+    if (image && logo && image != logo) {
+        CGSize sz = self.bounds.size;
+        BOOL sizeMatches = (sz.width >= 14 && sz.width <= 130 && sz.height >= 14 && sz.height <= 130) ||
+                           (image.size.width >= 16 && image.size.width <= 256 && image.size.height >= 16 && image.size.height <= 256);
+        if (sizeMatches && isModMenuView(self)) {
+            image = logo;
+            self.contentMode = UIViewContentModeScaleAspectFill;
+            self.layer.cornerRadius = (sz.width > 0 ? MIN(sz.width, sz.height) : 40.0) * 0.25;
+            self.clipsToBounds = YES;
+        }
+    }
+    if (orig_setImage) orig_setImage(self, _cmd, image);
+}
+
+// ٢. گرتنی ڕاستەوخۆی نووسین لە چرکەی سفرەوە
 static void (*orig_setText)(UILabel *, SEL, NSString *) = NULL;
 static void hooked_setText(UILabel *self, SEL _cmd, NSString *text) {
     BOOL matched = isOldBrandString(text);
@@ -183,11 +216,9 @@ static void hooked_setText(UILabel *self, SEL _cmd, NSString *text) {
     if (orig_setText) orig_setText(self, _cmd, text);
 
     if (matched || (text && [text isEqualToString:kNewTitle])) {
-        dispatch_async(dispatch_get_main_queue(), ^{
-            replaceLogosRecursively(self.superview, 0);
-            replaceLogosRecursively(self.superview.superview, 0);
-            replaceLogosRecursively(self.superview.superview.superview, 0);
-        });
+        forceLogoOnContainer(self.superview, 0);
+        forceLogoOnContainer(self.superview.superview, 0);
+        forceLogoOnContainer(self.superview.superview.superview, 0);
     }
 }
 
@@ -202,30 +233,22 @@ static void hooked_setAttrText(UILabel *self, SEL _cmd, NSAttributedString *attr
     if (orig_setAttrText) orig_setAttrText(self, _cmd, attrText);
 
     if (matched) {
-        dispatch_async(dispatch_get_main_queue(), ^{
-            replaceLogosRecursively(self.superview, 0);
-            replaceLogosRecursively(self.superview.superview, 0);
-            replaceLogosRecursively(self.superview.superview.superview, 0);
-        });
+        forceLogoOnContainer(self.superview, 0);
+        forceLogoOnContainer(self.superview.superview, 0);
+        forceLogoOnContainer(self.superview.superview.superview, 0);
     }
 }
 
-// ٢. هەر کاتێک پەنجەرەی مینیوەکە یان پەنجەرەی سەرەتا کرایەوە، دەستبەجێ لۆگۆ و ناوەکە دەگۆڕێت
-static void (*orig_didMoveToWindow)(UIView *, SEL) = NULL;
-static void hooked_didMoveToWindow(UIView *self, SEL _cmd) {
-    if (orig_didMoveToWindow) orig_didMoveToWindow(self, _cmd);
-    if (!self.window) return;
-
-    NSString *cls = NSStringFromClass([self class]).lowercaseString ?: @"";
-    if ([cls containsString:@"menu"] || [cls containsString:@"check"] || [cls containsString:@"ig"] ||
-        [cls containsString:@"mod"] || [cls containsString:@"alert"] || [cls containsString:@"popup"]) {
-        dispatch_async(dispatch_get_main_queue(), ^{
-            replaceLogosRecursively(self, 0);
-        });
+static void (*orig_didMoveToSuperview)(UIView *, SEL) = NULL;
+static void hooked_didMoveToSuperview(UIView *self, SEL _cmd) {
+    if (orig_didMoveToSuperview) orig_didMoveToSuperview(self, _cmd);
+    if (!self.superview) return;
+    if (isModMenuView(self)) {
+        forceLogoOnContainer(self, 0);
+        forceLogoOnContainer(self.superview, 0);
     }
 }
 
-// ٣. گۆڕینی هەموو لینکەکان بۆ تێلیگرامەکەت
 static void (*orig_openURL_opts)(id, SEL, NSURL *, NSDictionary *, void (^)(BOOL)) = NULL;
 static void hooked_openURL_opts(id self, SEL _cmd, NSURL *url, NSDictionary *options, void (^completion)(BOOL)) {
     NSString *s = url.absoluteString.lowercaseString ?: @"";
@@ -280,39 +303,28 @@ static void hooked_presentVC(id self, SEL _cmd, UIViewController *vcToPresent, B
     if (orig_presentVC) orig_presentVC(self, _cmd, vcToPresent, flag, completion);
 }
 
+// چالاککردنی هوکەکان یەکسەر لە چرکەی سفرەوە بێ دواخستن
 __attribute__((constructor))
 static void initAshteHook(void) {
     static dispatch_once_t onceToken;
     dispatch_once(&onceToken, ^{
-        // دواخستنی ١.٥ چرکە تاوەکو دوای Julb.dylib کار بکات و هیچ کراشێک ڕوونەدات
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-            Method mText = class_getInstanceMethod([UILabel class], @selector(setText:));
-            if (mText) { orig_setText = (void *)method_getImplementation(mText); method_setImplementation(mText, (IMP)hooked_setText); }
+        Method mImg = class_getInstanceMethod([UIImageView class], @selector(setImage:));
+        if (mImg) { orig_setImage = (void *)method_getImplementation(mImg); method_setImplementation(mImg, (IMP)hooked_setImage); }
 
-            Method mAttr = class_getInstanceMethod([UILabel class], @selector(setAttributedText:));
-            if (mAttr) { orig_setAttrText = (void *)method_getImplementation(mAttr); method_setImplementation(mAttr, (IMP)hooked_setAttrText); }
+        Method mText = class_getInstanceMethod([UILabel class], @selector(setText:));
+        if (mText) { orig_setText = (void *)method_getImplementation(mText); method_setImplementation(mText, (IMP)hooked_setText); }
 
-            Method mWin = class_getInstanceMethod([UIView class], @selector(didMoveToWindow));
-            if (mWin) { orig_didMoveToWindow = (void *)method_getImplementation(mWin); method_setImplementation(mWin, (IMP)hooked_didMoveToWindow); }
+        Method mAttr = class_getInstanceMethod([UILabel class], @selector(setAttributedText:));
+        if (mAttr) { orig_setAttrText = (void *)method_getImplementation(mAttr); method_setImplementation(mAttr, (IMP)hooked_setAttrText); }
 
-            Method mPres = class_getInstanceMethod([UIViewController class], @selector(presentViewController:animated:completion:));
-            if (mPres) { orig_presentVC = (void *)method_getImplementation(mPres); method_setImplementation(mPres, (IMP)hooked_presentVC); }
+        Method mMove = class_getInstanceMethod([UIView class], @selector(didMoveToSuperview));
+        if (mMove) { orig_didMoveToSuperview = (void *)method_getImplementation(mMove); method_setImplementation(mMove, (IMP)hooked_didMoveToSuperview); }
 
-            Method mOpenOpts = class_getInstanceMethod([UIApplication class], @selector(openURL:options:completionHandler:));
-            if (mOpenOpts) { orig_openURL_opts = (void *)method_getImplementation(mOpenOpts); method_setImplementation(mOpenOpts, (IMP)hooked_openURL_opts); }
+        Method mPres = class_getInstanceMethod([UIViewController class], @selector(presentViewController:animated:completion:));
+        if (mPres) { orig_presentVC = (void *)method_getImplementation(mPres); method_setImplementation(mPres, (IMP)hooked_presentVC); }
 
-            // پشکنینی بەردەوام بۆ ئەوەی هیچ لۆگۆ و ناوێکی کۆن دەرباز نەبێت
-            [NSTimer scheduledTimerWithTimeInterval:1.0 repeats:YES block:^(NSTimer * _Nonnull timer) {
-                for (UIWindow *w in [UIApplication sharedApplication].windows) {
-                    for (UIView *v in w.subviews) {
-                        NSString *c = NSStringFromClass([v class]).lowercaseString ?: @"";
-                        if (![c containsString:@"unity"] && ![c containsString:@"metal"] && ![c containsString:@"glk"]) {
-                            replaceLogosRecursively(v, 0);
-                        }
-                    }
-                }
-            }];
-        });
+        Method mOpenOpts = class_getInstanceMethod([UIApplication class], @selector(openURL:options:completionHandler:));
+        if (mOpenOpts) { orig_openURL_opts = (void *)method_getImplementation(mOpenOpts); method_setImplementation(mOpenOpts, (IMP)hooked_openURL_opts); }
     });
 }
 EOF
@@ -773,30 +785,44 @@ PY
   cp "$WORK/libashte.dylib" "$APP/Frameworks/libashte.dylib"
   resize "$MENU_ICON" 120 120 "$APP/ashte_menu_icon.png"
 
-  # لەکارخستنی IGCheck0ver.dylib بەبێ ئەوەی باینەرییەکە تێکبچێت یان لەگەڵ Julb.dylib کراش بکات
+  # سڕینەوەی فایلی IGCheck0ver.dylib ئەگەر هەبێت تا لەگەڵ Julb.dylib کراش نەکات
+  find "$APP" -iname "*IGCheck0ver*" -delete || true
+
+  # گۆڕینی پاک و بێ دووبارەبوونەوە لەناو باینەریی یارییەکەدا
   EXEC_NAME=$(defaults read "$(pwd)/$APP/Info.plist" CFBundleExecutable)
   python3 - "$APP/$EXEC_NAME" <<'PYFIX'
-import sys
+import sys, subprocess
 path = sys.argv[1]
 with open(path, "rb") as f:
     data = bytearray(f.read())
 
-# گۆڕینی ناوی IGCheck0ver.dylib لەناو Mach-O load commands بۆ libashte.dylib
-# بەم شێوەیە پەنجەرە کۆنەکەی Check0ver Team ناچالاک دەبێت بێ ئەوەی قەبارەی باینەرییەکە بگۆڕێت
-old_str = b"IGCheck0ver.dylib"
-new_str = b"libashte.dylib\x00\x00\x00"
-if old_str in data:
-    data = data.replace(old_str, new_str)
+replaced = False
+# ئەگەر لە فۆڵدەری سەرەکی بوو (@executable_path/IGCheck0ver.dylib)
+old_root = b"@executable_path/IGCheck0ver.dylib"
+new_root = b"@executable_path/Frameworks/libashte.dylib"
+# ئەگەر لە فۆڵدەری Frameworks بوو (@executable_path/Frameworks/IGCheck0ver.dylib)
+old_fw = b"@executable_path/Frameworks/IGCheck0ver.dylib"
+new_fw = b"@executable_path/Frameworks/libashte.dylib\x00\x00\x00"
+
+if old_fw in data:
+    data = data.replace(old_fw, new_fw)
     with open(path, "wb") as f:
         f.write(data)
-    print("== Replaced IGCheck0ver.dylib with libashte.dylib safely in binary!")
+    replaced = True
+    print("== Replaced Frameworks/IGCheck0ver.dylib -> Frameworks/libashte.dylib")
+elif b"IGCheck0ver.dylib" in data:
+    data = data.replace(b"IGCheck0ver.dylib", b"libashte.dylib\x00\x00\x00")
+    with open(path, "wb") as f:
+        f.write(data)
+    replaced = True
+    print("== Replaced IGCheck0ver.dylib -> libashte.dylib")
+
+# تەنها ئەگەر IGCheck0ver تێدا نەبوو، ئەوا insert_dylib بەکاربهێنە تا دووجار زیاد نەبێت!
+if not replaced:
+    subprocess.run(["insert_dylib", "--inplace", "--all-yes", "@executable_path/Frameworks/libashte.dylib", path], check=False)
 PYFIX
 
-  # هەموو دایلیبەکانی تری ناو يارییەکە (Julb.dylib, libsubstrate.dylib...) بە سەلامەتی دەمێننەوە
-  insert_dylib --inplace --all-yes "@executable_path/Frameworks/libashte.dylib" "$APP/$EXEC_NAME" || true
   rm -rf "$APP/_CodeSignature"
-
-  # واژۆکردنی کاتیی دایلیبەکە تا لە کاتی داناندا لەسەر iOS کراش نەکات
   codesign -f -s - "$APP/Frameworks/libashte.dylib" 2>/dev/null || true
 
   (cd "$T" && zip -qry "$WORK/out/$CLEAN" Payload)
