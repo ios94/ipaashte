@@ -1,4 +1,4 @@
-name: Rebrand IPA
+name: Build Dylib Only
 
 on:
   workflow_dispatch:
@@ -16,34 +16,17 @@ permissions:
   contents: write
 
 jobs:
-  rebrand:
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
+  build-dylib:
+    runs-on: macos-14
+    timeout-minutes: 15
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Install Tools, ldid & iOS SDK
-        run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq clang lld llvm unzip zip curl python3-pip git make g++ libssl-dev libplist-dev pkg-config
-          pip3 install --break-system-packages --quiet pillow
+      - name: Install Pillow
+        run: pip3 install --break-system-packages --quiet pillow
 
-          # دابەزاندنی ldid ئامادە یان کۆمپایلکردنی بە libplist-dev
-          if ! curl -fsSL "https://github.com/ProcursusTeam/ldid/releases/latest/download/ldid_linux_x86_64" -o /tmp/ldid_bin; then
-            git clone --depth 1 https://github.com/ProcursusTeam/ldid.git /tmp/ldid
-            make -C /tmp/ldid
-            sudo cp /tmp/ldid/ldid /usr/local/bin/ldid
-          else
-            chmod +x /tmp/ldid_bin
-            sudo mv /tmp/ldid_bin /usr/local/bin/ldid
-          fi
-
-          git clone --depth 1 https://github.com/xybp888/iOS-SDKs.git /tmp/sdks
-          mkdir -p /tmp/ios_sdk
-          cp -r /tmp/sdks/iPhoneOS14.5.sdk/* /tmp/ios_sdk/ 2>/dev/null || cp -r /tmp/sdks/iPhoneOS*.sdk/* /tmp/ios_sdk/
-
-      - name: Build Signed Crash-Free libashte.dylib
+      - name: Build Apple Native libashte.dylib
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
@@ -55,6 +38,7 @@ jobs:
 
           cat > work/ashte_hook.m <<EOF
           #import <UIKit/UIKit.h>
+          #import <QuartzCore/QuartzCore.h>
           #import <objc/runtime.h>
 
           static NSString *const kNewTitle = @"${MENU_TITLE}";
@@ -70,20 +54,21 @@ jobs:
               return cached;
           }
 
-          static BOOL isTargetText(NSString *s) {
+          static BOOL isCheckoverText(NSString *s) {
               if (!s || s.length == 0) return NO;
               return ([s rangeOfString:@"Check0ver" options:NSCaseInsensitiveSearch].location != NSNotFound ||
-                      [s rangeOfString:@"Checkover" options:NSCaseInsensitiveSearch].location != NSNotFound ||
-                      [s rangeOfString:@"iOSGods" options:NSCaseInsensitiveSearch].location != NSNotFound);
+                      [s rangeOfString:@"Checkover" options:NSCaseInsensitiveSearch].location != NSNotFound);
           }
 
-          static void patchMenuHeader(UIView *view, int depth) {
-              if (!view || depth > 4) return;
+          static void replaceCheckoverLogoInView(UIView *view, int depth) {
+              if (!view || depth > 5) return;
               UIImage *logo = getMyLogo();
               if (!logo) return;
+
               for (UIView *sub in view.subviews) {
                   CGSize sz = sub.bounds.size;
-                  if (sz.width >= 20 && sz.width <= 95 && sz.height >= 20 && sz.height <= 95) {
+                  BOOL isLogoBox = (sz.width >= 18 && sz.width <= 120 && sz.height >= 18 && sz.height <= 120);
+                  if (isLogoBox) {
                       if ([sub isKindOfClass:[UIImageView class]]) {
                           UIImageView *iv = (UIImageView *)sub;
                           if (iv.image != logo) {
@@ -92,29 +77,51 @@ jobs:
                               iv.layer.cornerRadius = MIN(sz.width, sz.height) * 0.25;
                               iv.clipsToBounds = YES;
                           }
-                      } else if ([sub isKindOfClass:[UIButton class]] && sub.frame.origin.x < 100) {
+                      } else if ([sub isKindOfClass:[UIButton class]]) {
                           UIButton *btn = (UIButton *)sub;
-                          [btn setImage:logo forState:UIControlStateNormal];
-                          [btn setBackgroundImage:nil forState:UIControlStateNormal];
-                          btn.imageView.contentMode = UIViewContentModeScaleAspectFill;
-                          btn.layer.cornerRadius = MIN(sz.width, sz.height) * 0.25;
-                          btn.clipsToBounds = YES;
+                          if (sub.frame.origin.x < 120 && ([btn imageForState:UIControlStateNormal] || [btn backgroundImageForState:UIControlStateNormal])) {
+                              [btn setImage:logo forState:UIControlStateNormal];
+                              [btn setBackgroundImage:nil forState:UIControlStateNormal];
+                              btn.imageView.contentMode = UIViewContentModeScaleAspectFill;
+                              btn.layer.cornerRadius = MIN(sz.width, sz.height) * 0.25;
+                              btn.clipsToBounds = YES;
+                          }
+                      } else if (sub.layer.contents != nil && sub.subviews.count == 0 && sub.frame.origin.x < 120) {
+                          sub.layer.contents = (__bridge id)logo.CGImage;
+                          sub.layer.contentsGravity = kCAGravityResizeAspectFill;
+                          sub.layer.cornerRadius = MIN(sz.width, sz.height) * 0.25;
+                          sub.layer.masksToBounds = YES;
                       }
                   }
-                  patchMenuHeader(sub, depth + 1);
+                  replaceCheckoverLogoInView(sub, depth + 1);
               }
           }
 
           static void (*orig_setText)(UILabel *, SEL, NSString *) = NULL;
           static void hooked_setText(UILabel *self, SEL _cmd, NSString *text) {
-              BOOL matched = isTargetText(text);
+              BOOL matched = isCheckoverText(text);
               if (matched) text = kNewTitle;
               if (orig_setText) orig_setText(self, _cmd, text);
+
               if (matched || (text && [text isEqualToString:kNewTitle])) {
                   dispatch_async(dispatch_get_main_queue(), ^{
-                      patchMenuHeader(self.superview, 0);
-                      patchMenuHeader(self.superview.superview, 0);
-                      patchMenuHeader(self.superview.superview.superview, 0);
+                      replaceCheckoverLogoInView(self.superview, 0);
+                      replaceCheckoverLogoInView(self.superview.superview, 0);
+                      replaceCheckoverLogoInView(self.superview.superview.superview, 0);
+                  });
+              }
+          }
+
+          static void (*orig_setTitle)(UIButton *, SEL, NSString *, UIControlState) = NULL;
+          static void hooked_setTitle(UIButton *self, SEL _cmd, NSString *title, UIControlState state) {
+              BOOL matched = isCheckoverText(title);
+              if (matched) title = kNewTitle;
+              if (orig_setTitle) orig_setTitle(self, _cmd, title, state);
+
+              if (matched) {
+                  dispatch_async(dispatch_get_main_queue(), ^{
+                      replaceCheckoverLogoInView(self.superview, 0);
+                      replaceCheckoverLogoInView(self.superview.superview, 0);
                   });
               }
           }
@@ -124,14 +131,15 @@ jobs:
               UIImage *logo = getMyLogo();
               if (image && logo && image != logo) {
                   UIView *p = self.superview; int lvl = 0;
-                  while (p && lvl < 4) {
+                  while (p && lvl < 5) {
                       NSString *c = NSStringFromClass([p class]).lowercaseString ?: @"";
-                      if ([c containsString:@"menu"] || [c containsString:@"check"] || [c containsString:@"ig"] || [c containsString:@"mod"]) {
+                      if ([c containsString:@"menu"] || [c containsString:@"check"] || [c containsString:@"ig"] || [c containsString:@"mod"] || [c containsString:@"popup"]) {
                           CGSize sz = self.bounds.size;
-                          if (sz.width >= 20 && sz.width <= 95 && sz.height >= 20 && sz.height <= 95) {
+                          if ((sz.width >= 18 && sz.width <= 120 && sz.height >= 18 && sz.height <= 120) ||
+                              (fabs(image.size.width - image.size.height) < 5.0 && image.size.width >= 20 && image.size.width <= 160)) {
                               image = logo;
                               self.contentMode = UIViewContentModeScaleAspectFill;
-                              self.layer.cornerRadius = MIN(sz.width, sz.height) * 0.25;
+                              self.layer.cornerRadius = (sz.width > 0 ? MIN(sz.width, sz.height) : 40.0) * 0.25;
                               self.clipsToBounds = YES;
                           }
                           break;
@@ -143,7 +151,36 @@ jobs:
           }
 
           __attribute__((constructor))
-          static void initSafeHook(void) {
+          static void initAshteCleanHook(void) {
               static dispatch_once_t onceToken;
               dispatch_once(&onceToken, ^{
-                  Method mText = class_getInstanceMethod(
+                  Method mText = class_getInstanceMethod([UILabel class], @selector(setText:));
+                  if (mText) { orig_setText = (void *)method_getImplementation(mText); method_setImplementation(mText, (IMP)hooked_setText); }
+
+                  Method mTitle = class_getInstanceMethod([UIButton class], @selector(setTitle:forState:));
+                  if (mTitle) { orig_setTitle = (void *)method_getImplementation(mTitle); method_setImplementation(mTitle, (IMP)hooked_setTitle); }
+
+                  Method mImg = class_getInstanceMethod([UIImageView class], @selector(setImage:));
+                  if (mImg) { orig_setImage = (void *)method_getImplementation(mImg); method_setImplementation(mImg, (IMP)hooked_setImage); }
+              });
+          }
+          EOF
+
+          SDK_PATH="$(xcrun --sdk iphoneos --show-sdk-path)"
+          xcrun --sdk iphoneos clang -arch arm64 -dynamiclib \
+            -isysroot "$SDK_PATH" \
+            -miphoneos-version-min=12.0 \
+            -framework UIKit -framework Foundation -framework CoreGraphics -framework QuartzCore \
+            -install_name "@executable_path/Frameworks/libashte.dylib" \
+            work/ashte_hook.m -o dylib_out/libashte.dylib
+
+          codesign -f -s - dylib_out/libashte.dylib
+
+          gh release view "$TO_TAG" -R "$REPO" >/dev/null 2>&1 || gh release create "$TO_TAG" -R "$REPO" -t "$TO_TAG" -n "Dylib"
+          gh release upload "$TO_TAG" dylib_out/libashte.dylib -R "$REPO" --clobber
+
+      - name: Upload libashte.dylib as artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: libashte-dylib
+          path: dylib_out/libashte.dylib
