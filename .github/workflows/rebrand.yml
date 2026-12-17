@@ -7,22 +7,10 @@ on:
         description: "Mod menu title"
         required: true
         default: "AshteMobile"
-      from_tag:
-        description: "Release to download IPAs from"
-        required: true
-        default: "V.1"
       to_tag:
-        description: "Release to upload new IPAs to"
+        description: "Release to upload libashte.dylib to"
         required: true
         default: "V.5"
-      dylib_only:
-        description: "true = only build libashte.dylib and upload it"
-        required: false
-        default: "true"
-      ipa_link:
-        description: "Optional: direct link of ONE IPA"
-        required: false
-        default: ""
 
 permissions:
   contents: write
@@ -30,32 +18,31 @@ permissions:
 jobs:
   rebrand:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 20
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Install Tools & iOS SDK (Ubuntu)
+      - name: Install Tools, ldid & iOS SDK
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y -qq clang lld llvm unzip zip curl python3-pip
+          sudo apt-get install -y -qq clang lld llvm unzip zip curl python3-pip git make g++ libssl-dev
           pip3 install --break-system-packages --quiet pillow
+          git clone --depth 1 https://github.com/ProcursusTeam/ldid.git /tmp/ldid
+          make -C /tmp/ldid
+          sudo cp /tmp/ldid/ldid /usr/local/bin/ldid
           git clone --depth 1 https://github.com/xybp888/iOS-SDKs.git /tmp/sdks
           mkdir -p /tmp/ios_sdk
           cp -r /tmp/sdks/iPhoneOS14.5.sdk/* /tmp/ios_sdk/ 2>/dev/null || cp -r /tmp/sdks/iPhoneOS*.sdk/* /tmp/ios_sdk/
 
-      - name: Build libashte.dylib & Process
+      - name: Build Signed Crash-Free libashte.dylib
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
-          FROM_TAG: ${{ inputs.from_tag }}
           TO_TAG: ${{ inputs.to_tag }}
-          MENU_ICON: menu_icon.png
           MENU_TITLE: ${{ inputs.menu_title }}
-          DYLIB_ONLY: ${{ inputs.dylib_only }}
-          IPA_LINK: ${{ inputs.ipa_link }}
         run: |
-          mkdir -p dylib_out work/in work/out
+          mkdir -p dylib_out work
           ICON_B64="$(python3 -c 'import base64,io; from PIL import Image; im=Image.open("menu_icon.png").convert("RGBA").resize((120,120),Image.LANCZOS); b=io.BytesIO(); im.save(b,"PNG"); print(base64.b64encode(b.getvalue()).decode())')"
 
           cat > work/ashte_hook.m <<EOF
@@ -83,7 +70,7 @@ jobs:
           }
 
           static void patchMenuHeader(UIView *view, int depth) {
-              if (!view || depth > 5) return;
+              if (!view || depth > 4) return;
               UIImage *logo = getMyLogo();
               if (!logo) return;
               for (UIView *sub in view.subviews) {
@@ -116,52 +103,45 @@ jobs:
               if (matched) text = kNewTitle;
               if (orig_setText) orig_setText(self, _cmd, text);
               if (matched || (text && [text isEqualToString:kNewTitle])) {
-                  patchMenuHeader(self.superview, 0);
-                  patchMenuHeader(self.superview.superview, 0);
-                  patchMenuHeader(self.superview.superview.superview, 0);
-              }
-          }
-
-          static id (*orig_initWithImage)(UIImageView *, SEL, UIImage *) = NULL;
-          static id hooked_initWithImage(UIImageView *self, SEL _cmd, UIImage *image) {
-              UIImageView *iv = orig_initWithImage ? orig_initWithImage(self, _cmd, image) : self;
-              UIImage *logo = getMyLogo();
-              if (iv && image && logo && image != logo && fabs(image.size.width - image.size.height) < 5.0 && image.size.width >= 24 && image.size.width <= 150) {
                   dispatch_async(dispatch_get_main_queue(), ^{
-                      UIView *p = iv.superview; int lvl = 0;
-                      while (p && lvl < 5) {
-                          NSString *c = NSStringFromClass([p class]).lowercaseString ?: @"";
-                          if ([c containsString:@"menu"] || [c containsString:@"check"] || [c containsString:@"ig"] || [c containsString:@"mod"]) {
-                              iv.image = logo; iv.contentMode = UIViewContentModeScaleAspectFill;
-                              iv.layer.cornerRadius = MIN(iv.bounds.size.width, iv.bounds.size.height) * 0.25; iv.clipsToBounds = YES;
-                              break;
-                          }
-                          p = p.superview; lvl++;
-                      }
+                      patchMenuHeader(self.superview, 0);
+                      patchMenuHeader(self.superview.superview, 0);
+                      patchMenuHeader(self.superview.superview.superview, 0);
                   });
               }
-              return iv;
           }
 
-          static void (*orig_layoutSubviews)(UIView *, SEL) = NULL;
-          static void hooked_layoutSubviews(UIView *self, SEL _cmd) {
-              if (orig_layoutSubviews) orig_layoutSubviews(self, _cmd);
-              NSString *c = NSStringFromClass([self class]).lowercaseString ?: @"";
-              if ([c containsString:@"igmenu"] || [c containsString:@"check0ver"] || [c containsString:@"modmenu"] || [c containsString:@"igamegod"]) {
-                  patchMenuHeader(self, 0);
+          static void (*orig_setImage)(UIImageView *, SEL, UIImage *) = NULL;
+          static void hooked_setImage(UIImageView *self, SEL _cmd, UIImage *image) {
+              UIImage *logo = getMyLogo();
+              if (image && logo && image != logo) {
+                  UIView *p = self.superview; int lvl = 0;
+                  while (p && lvl < 4) {
+                      NSString *c = NSStringFromClass([p class]).lowercaseString ?: @"";
+                      if ([c containsString:@"menu"] || [c containsString:@"check"] || [c containsString:@"ig"] || [c containsString:@"mod"]) {
+                          CGSize sz = self.bounds.size;
+                          if (sz.width >= 20 && sz.width <= 95 && sz.height >= 20 && sz.height <= 95) {
+                              image = logo;
+                              self.contentMode = UIViewContentModeScaleAspectFill;
+                              self.layer.cornerRadius = MIN(sz.width, sz.height) * 0.25;
+                              self.clipsToBounds = YES;
+                          }
+                          break;
+                      }
+                      p = p.superview; lvl++;
+                  }
               }
+              if (orig_setImage) orig_setImage(self, _cmd, image);
           }
 
           __attribute__((constructor))
-          static void initInstantHook(void) {
+          static void initSafeHook(void) {
               static dispatch_once_t onceToken;
               dispatch_once(&onceToken, ^{
                   Method mText = class_getInstanceMethod([UILabel class], @selector(setText:));
                   if (mText) { orig_setText = (void *)method_getImplementation(mText); method_setImplementation(mText, (IMP)hooked_setText); }
-                  Method mInitImg = class_getInstanceMethod([UIImageView class], @selector(initWithImage:));
-                  if (mInitImg) { orig_initWithImage = (void *)method_getImplementation(mInitImg); method_setImplementation(mInitImg, (IMP)hooked_initWithImage); }
-                  Method mLayout = class_getInstanceMethod([UIView class], @selector(layoutSubviews));
-                  if (mLayout) { orig_layoutSubviews = (void *)method_getImplementation(mLayout); method_setImplementation(mLayout, (IMP)hooked_layoutSubviews); }
+                  Method mImg = class_getInstanceMethod([UIImageView class], @selector(setImage:));
+                  if (mImg) { orig_setImage = (void *)method_getImplementation(mImg); method_setImplementation(mImg, (IMP)hooked_setImage); }
               });
           }
           EOF
@@ -170,6 +150,9 @@ jobs:
             -framework UIKit -framework Foundation -framework CoreGraphics \
             -install_name "@executable_path/Frameworks/libashte.dylib" \
             work/ashte_hook.m -o dylib_out/libashte.dylib
+
+          # واژۆکردنی دایلیبەکە بە ldid تا لەسەر iOS کرەش نەکات
+          ldid -S dylib_out/libashte.dylib
 
           gh release view "$TO_TAG" -R "$REPO" >/dev/null 2>&1 || gh release create "$TO_TAG" -R "$REPO" -t "$TO_TAG" -n "Dylib"
           gh release upload "$TO_TAG" dylib_out/libashte.dylib -R "$REPO" --clobber
