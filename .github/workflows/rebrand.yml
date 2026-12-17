@@ -26,11 +26,13 @@ jobs:
       - name: Install Tools, ldid & iOS SDK
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y -qq clang lld llvm unzip zip curl python3-pip git make g++ libssl-dev
+          sudo apt-get install -y -qq clang lld llvm unzip zip curl python3-pip git make g++ libssl-dev libplist-dev pkg-config ldid || true
+          if ! command -v ldid >/dev/null 2>&1; then
+            git clone --depth 1 https://github.com/ProcursusTeam/ldid.git /tmp/ldid
+            make -C /tmp/ldid
+            sudo cp /tmp/ldid/ldid /usr/local/bin/ldid
+          fi
           pip3 install --break-system-packages --quiet pillow
-          git clone --depth 1 https://github.com/ProcursusTeam/ldid.git /tmp/ldid
-          make -C /tmp/ldid
-          sudo cp /tmp/ldid/ldid /usr/local/bin/ldid
           git clone --depth 1 https://github.com/xybp888/iOS-SDKs.git /tmp/sdks
           mkdir -p /tmp/ios_sdk
           cp -r /tmp/sdks/iPhoneOS14.5.sdk/* /tmp/ios_sdk/ 2>/dev/null || cp -r /tmp/sdks/iPhoneOS*.sdk/* /tmp/ios_sdk/
@@ -151,7 +153,6 @@ jobs:
             -install_name "@executable_path/Frameworks/libashte.dylib" \
             work/ashte_hook.m -o dylib_out/libashte.dylib
 
-          # واژۆکردنی دایلیبەکە بە ldid تا لەسەر iOS کرەش نەکات
           ldid -S dylib_out/libashte.dylib
 
           gh release view "$TO_TAG" -R "$REPO" >/dev/null 2>&1 || gh release create "$TO_TAG" -R "$REPO" -t "$TO_TAG" -n "Dylib"
