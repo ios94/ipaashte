@@ -26,7 +26,6 @@ if ! command -v insert_dylib >/dev/null 2>&1; then
   clang -O3 "$WORK/insert_dylib/insert_dylib/main.c" -o /usr/local/bin/insert_dylib
 fi
 
-# گۆڕینی لۆگۆکەت بۆ Base64 تا لەناو خودی دایلیبەکەدا بێت
 ICON_B64="$(python3 - "$MENU_ICON" <<'PYB64'
 import sys, io, base64
 from PIL import Image
@@ -37,7 +36,6 @@ print(base64.b64encode(buf.getvalue()).decode("ascii"))
 PYB64
 )"
 
-# دایلیبێکی زۆر سووک: تەنها ناوی Check0ver Team و لۆگۆکە دەگۆڕێت
 cat > "$WORK/ashte_hook.m" <<EOF
 #import <UIKit/UIKit.h>
 #import <objc/runtime.h>
@@ -58,37 +56,45 @@ static UIImage *getMyLogo(void) {
 static BOOL isTargetText(NSString *s) {
     if (!s || s.length == 0) return NO;
     return ([s rangeOfString:@"Check0ver" options:NSCaseInsensitiveSearch].location != NSNotFound ||
-            [s rangeOfString:@"Checkover" options:NSCaseInsensitiveSearch].location != NSNotFound);
+            [s rangeOfString:@"Checkover" options:NSCaseInsensitiveSearch].location != NSNotFound ||
+            [s rangeOfString:@"iOSGods" options:NSCaseInsensitiveSearch].location != NSNotFound);
 }
 
-static void replaceNearbyLogos(UIView *view, int depth) {
-    if (!view || depth > 4) return;
+// گۆڕینی هەموو وێنە و لۆگۆکانی ناو سەرەوەی مینیوەکە (Header) بە خێرایی سفر چرکە
+static void patchMenuHeader(UIView *view, int depth) {
+    if (!view || depth > 5) return;
     UIImage *logo = getMyLogo();
     if (!logo) return;
 
     for (UIView *sub in view.subviews) {
         CGSize sz = sub.bounds.size;
-        if (sz.width >= 15 && sz.width <= 110 && sz.height >= 15 && sz.height <= 110) {
+        // لۆگۆکەی سەرەوەی مینیوەکە قەبارەکەی لە نێوان 20 بۆ 95 پیکسڵدایە
+        if (sz.width >= 20 && sz.width <= 95 && sz.height >= 20 && sz.height <= 95) {
             if ([sub isKindOfClass:[UIImageView class]]) {
                 UIImageView *iv = (UIImageView *)sub;
-                iv.image = logo;
-                iv.contentMode = UIViewContentModeScaleAspectFill;
-                iv.layer.cornerRadius = MIN(sz.width, sz.height) * 0.25;
-                iv.clipsToBounds = YES;
+                if (iv.image != logo) {
+                    iv.image = logo;
+                    iv.contentMode = UIViewContentModeScaleAspectFill;
+                    iv.layer.cornerRadius = MIN(sz.width, sz.height) * 0.25;
+                    iv.clipsToBounds = YES;
+                }
             } else if ([sub isKindOfClass:[UIButton class]]) {
                 UIButton *btn = (UIButton *)sub;
-                if ([btn imageForState:UIControlStateNormal] || [btn backgroundImageForState:UIControlStateNormal]) {
+                // ئاگاداربە دوگمەی دڵەکە (Heart) لای ڕاستە، لۆگۆکە لای چەپە (x < 100)
+                if (sub.frame.origin.x < 100) {
                     [btn setImage:logo forState:UIControlStateNormal];
                     [btn setBackgroundImage:nil forState:UIControlStateNormal];
                     btn.imageView.contentMode = UIViewContentModeScaleAspectFill;
+                    btn.layer.cornerRadius = MIN(sz.width, sz.height) * 0.25;
+                    btn.clipsToBounds = YES;
                 }
             }
         }
-        replaceNearbyLogos(sub, depth + 1);
+        patchMenuHeader(sub, depth + 1);
     }
 }
 
-// ١. هەر کاتێک نووسینی Check0ver Team دەرکەوت، دەبێتە AshteMobile و لۆگۆکانی تەنیشتی دەبنە لۆگۆکەی تۆ
+// ١. گرتنی نووسین لە چرکەی دروستبووندا
 static void (*orig_setText)(UILabel *, SEL, NSString *) = NULL;
 static void hooked_setText(UILabel *self, SEL _cmd, NSString *text) {
     BOOL matched = isTargetText(text);
@@ -98,11 +104,9 @@ static void hooked_setText(UILabel *self, SEL _cmd, NSString *text) {
     if (orig_setText) orig_setText(self, _cmd, text);
 
     if (matched || (text && [text isEqualToString:kNewTitle])) {
-        dispatch_async(dispatch_get_main_queue(), ^{
-            replaceNearbyLogos(self.superview, 0);
-            replaceNearbyLogos(self.superview.superview, 0);
-            replaceNearbyLogos(self.superview.superview.superview, 0);
-        });
+        patchMenuHeader(self.superview, 0);
+        patchMenuHeader(self.superview.superview, 0);
+        patchMenuHeader(self.superview.superview.superview, 0);
     }
 }
 
@@ -117,44 +121,54 @@ static void hooked_setAttrText(UILabel *self, SEL _cmd, NSAttributedString *attr
     if (orig_setAttrText) orig_setAttrText(self, _cmd, attrText);
 
     if (matched) {
-        dispatch_async(dispatch_get_main_queue(), ^{
-            replaceNearbyLogos(self.superview, 0);
-            replaceNearbyLogos(self.superview.superview, 0);
-            replaceNearbyLogos(self.superview.superview.superview, 0);
-        });
+        patchMenuHeader(self.superview, 0);
+        patchMenuHeader(self.superview.superview, 0);
+        patchMenuHeader(self.superview.superview.superview, 0);
     }
 }
 
-// ٢. هەر کاتێک وێنە لەناو مینیوەکە دانرا، لۆگۆکەی تۆی لەسەر دادەنێت
-static void (*orig_setImage)(UIImageView *, SEL, UIImage *) = NULL;
-static void hooked_setImage(UIImageView *self, SEL _cmd, UIImage *image) {
+// ٢. گرتنی کاتی دروستبوونی UIImageView بە initWithImage: (ئەوەی لە وێنەکەتدا بەکارهاتووە!)
+static id (*orig_initWithImage)(UIImageView *, SEL, UIImage *) = NULL;
+static id hooked_initWithImage(UIImageView *self, SEL _cmd, UIImage *image) {
+    UIImageView *iv = orig_initWithImage ? orig_initWithImage(self, _cmd, image) : self;
     UIImage *logo = getMyLogo();
-    if (image && logo && image != logo) {
-        UIView *p = self.superview;
-        int lvl = 0;
-        BOOL insideMenu = NO;
-        while (p && lvl < 5) {
-            NSString *c = NSStringFromClass([p class]).lowercaseString ?: @"";
-            if ([c containsString:@"menu"] || [c containsString:@"check"] || [c containsString:@"ig"] || [c containsString:@"mod"]) {
-                insideMenu = YES;
-                break;
-            }
-            p = p.superview;
-            lvl++;
-        }
-        CGSize sz = self.bounds.size;
-        if (insideMenu && sz.width >= 15 && sz.width <= 110 && sz.height >= 15 && sz.height <= 110) {
-            image = logo;
-            self.contentMode = UIViewContentModeScaleAspectFill;
-            self.layer.cornerRadius = MIN(sz.width, sz.height) * 0.25;
-            self.clipsToBounds = YES;
+    if (iv && image && logo && image != logo) {
+        // ئەگەر وێنەکە لۆگۆی چوارگۆشەی مینیو بوو (وەک 40x40 یان 60x60 یان 100x100)
+        if (fabs(image.size.width - image.size.height) < 5.0 &&
+            image.size.width >= 24 && image.size.width <= 150) {
+            dispatch_async(dispatch_get_main_queue(), ^{
+                UIView *p = iv.superview;
+                int lvl = 0;
+                while (p && lvl < 5) {
+                    NSString *c = NSStringFromClass([p class]).lowercaseString ?: @"";
+                    if ([c containsString:@"menu"] || [c containsString:@"check"] || [c containsString:@"ig"] || [c containsString:@"mod"] || [c containsString:@"popup"]) {
+                        iv.image = logo;
+                        iv.contentMode = UIViewContentModeScaleAspectFill;
+                        iv.layer.cornerRadius = MIN(iv.bounds.size.width, iv.bounds.size.height) * 0.25;
+                        iv.clipsToBounds = YES;
+                        break;
+                    }
+                    p = p.superview;
+                    lvl++;
+                }
+            });
         }
     }
-    if (orig_setImage) orig_setImage(self, _cmd, image);
+    return iv;
+}
+
+// ٣. گرتنی layoutSubviews تا پێش ئەوەی مینیوەکە لەسەر شاشە دەربکەوێت لۆگۆ و ناوەکە بگۆڕێت
+static void (*orig_layoutSubviews)(UIView *, SEL) = NULL;
+static void hooked_layoutSubviews(UIView *self, SEL _cmd) {
+    if (orig_layoutSubviews) orig_layoutSubviews(self, _cmd);
+    NSString *c = NSStringFromClass([self class]).lowercaseString ?: @"";
+    if ([c containsString:@"igmenu"] || [c containsString:@"check0ver"] || [c containsString:@"modmenu"] || [c containsString:@"igamegod"]) {
+        patchMenuHeader(self, 0);
+    }
 }
 
 __attribute__((constructor))
-static void initSimpleHook(void) {
+static void initInstantHook(void) {
     static dispatch_once_t onceToken;
     dispatch_once(&onceToken, ^{
         Method mText = class_getInstanceMethod([UILabel class], @selector(setText:));
@@ -163,8 +177,11 @@ static void initSimpleHook(void) {
         Method mAttr = class_getInstanceMethod([UILabel class], @selector(setAttributedText:));
         if (mAttr) { orig_setAttrText = (void *)method_getImplementation(mAttr); method_setImplementation(mAttr, (IMP)hooked_setAttrText); }
 
-        Method mImg = class_getInstanceMethod([UIImageView class], @selector(setImage:));
-        if (mImg) { orig_setImage = (void *)method_getImplementation(mImg); method_setImplementation(mImg, (IMP)hooked_setImage); }
+        Method mInitImg = class_getInstanceMethod([UIImageView class], @selector(initWithImage:));
+        if (mInitImg) { orig_initWithImage = (void *)method_getImplementation(mInitImg); method_setImplementation(mInitImg, (IMP)hooked_initWithImage); }
+
+        Method mLayout = class_getInstanceMethod([UIView class], @selector(layoutSubviews));
+        if (mLayout) { orig_layoutSubviews = (void *)method_getImplementation(mLayout); method_setImplementation(mLayout, (IMP)hooked_layoutSubviews); }
     });
 }
 EOF
@@ -201,7 +218,6 @@ process_single_ipa() {
   mkdir -p "$APP/Frameworks"
   cp "$WORK/libashte.dylib" "$APP/Frameworks/libashte.dylib"
 
-  # تەنها دایلیبەکە دەمیج دەکرێت، دەستکاری هیچ دایلیبێکی تری ناو یارییەکە ناکرێت!
   EXEC_NAME=$(defaults read "$(pwd)/$APP/Info.plist" CFBundleExecutable)
   insert_dylib --inplace --all-yes "@executable_path/Frameworks/libashte.dylib" "$APP/$EXEC_NAME"
   rm -rf "$APP/_CodeSignature"
