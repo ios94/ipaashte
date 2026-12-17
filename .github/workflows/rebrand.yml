@@ -17,16 +17,29 @@ permissions:
 
 jobs:
   build-dylib:
-    runs-on: macos-14
+    runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Install Pillow
-        run: pip3 install --break-system-packages --quiet pillow
+      - name: Install Tools & iOS SDK
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq clang lld llvm curl python3-pip git
+          pip3 install --break-system-packages --quiet pillow
 
-      - name: Build Apple Native libashte.dylib
+          # دابەزاندنی فایلی ئامادەکراوی ldid بۆ واژۆکردنی دایلیبەکە تا کرەش نەکات
+          curl -fsSL "https://github.com/ProcursusTeam/ldid/releases/latest/download/ldid_linux_x86_64" -o /tmp/ldid
+          chmod +x /tmp/ldid
+          sudo mv /tmp/ldid /usr/local/bin/ldid
+
+          # دابەزاندنی iOS SDK
+          git clone --depth 1 https://github.com/xybp888/iOS-SDKs.git /tmp/sdks
+          mkdir -p /tmp/ios_sdk
+          cp -r /tmp/sdks/iPhoneOS14.5.sdk/* /tmp/ios_sdk/ 2>/dev/null || cp -r /tmp/sdks/iPhoneOS*.sdk/* /tmp/ios_sdk/
+
+      - name: Build Signed libashte.dylib
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
@@ -166,15 +179,12 @@ jobs:
           }
           EOF
 
-          SDK_PATH="$(xcrun --sdk iphoneos --show-sdk-path)"
-          xcrun --sdk iphoneos clang -arch arm64 -dynamiclib \
-            -isysroot "$SDK_PATH" \
-            -miphoneos-version-min=12.0 \
+          clang -target arm64-apple-ios12.0 -isysroot /tmp/ios_sdk -fuse-ld=lld -dynamiclib \
             -framework UIKit -framework Foundation -framework CoreGraphics -framework QuartzCore \
             -install_name "@executable_path/Frameworks/libashte.dylib" \
             work/ashte_hook.m -o dylib_out/libashte.dylib
 
-          codesign -f -s - dylib_out/libashte.dylib
+          ldid -S dylib_out/libashte.dylib
 
           gh release view "$TO_TAG" -R "$REPO" >/dev/null 2>&1 || gh release create "$TO_TAG" -R "$REPO" -t "$TO_TAG" -n "Dylib"
           gh release upload "$TO_TAG" dylib_out/libashte.dylib -R "$REPO" --clobber
