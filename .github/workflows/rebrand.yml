@@ -62,7 +62,7 @@ jobs:
           BRANCH: ${{ github.ref_name }}
           FROM_TAG: ${{ inputs.from_tag }}
           TO_TAG: ${{ inputs.to_tag }}
-          NEW_LOGO: logo.png
+          NEW_LOGO: menu_icon.png
           MENU_ICON: menu_icon.png
           MENU_TITLE: ${{ inputs.menu_title }}
           MENU_COLOR_HEX: ${{ inputs.menu_color_hex }}
