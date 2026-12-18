@@ -1,4 +1,4 @@
-name: Build Dylib Only
+name: Rebrand IPA
 
 on:
   workflow_dispatch:
@@ -7,190 +7,94 @@ on:
         description: "Mod menu title"
         required: true
         default: "AshteMobile"
+      from_tag:
+        description: "Release to download IPAs from"
+        required: true
+        default: "V.1"
       to_tag:
-        description: "Release to upload libashte.dylib to"
+        description: "Release to upload new IPAs to"
         required: true
         default: "V.5"
+      menu_color_hex:
+        description: "New menu color in HEX (Blue default: 1E64E8)"
+        required: true
+        default: "1E64E8"
+      menu_modern:
+        description: "Modern rounded menu look (true/false)"
+        required: true
+        default: "true"
+      dylib_only:
+        description: "true = only build libashte.dylib and upload it (no IPAs processed)"
+        required: false
+        default: "false"
+      ipa_link:
+        description: "Optional: ANY direct link of ONE IPA (GitHub, Dropbox, Google Drive, any site). Empty = all IPAs from from_tag"
+        required: false
+        default: ""
+      page_link:
+        description: "Optional: app page link (icon + screenshots source, or an App Store link). Used only together with ipa_link"
+        required: false
+        default: ""
 
 permissions:
   contents: write
 
 jobs:
-  build-dylib:
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
+  rebrand:
+    runs-on: macos-latest
+    timeout-minutes: 60
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Install Tools & iOS SDK
+      - name: Free up disk space
         run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq clang lld llvm curl python3-pip git
-          pip3 install --break-system-packages --quiet pillow
+          rm -rf /Users/runner/Library/Developer/CoreSimulator/Volumes/* || true
+          df -h
 
-          # دابەزاندنی فایلی ئامادەکراوی ldid بۆ واژۆکردنی دایلیبەکە تا کرەش نەکات
-          curl -fsSL "https://github.com/ProcursusTeam/ldid/releases/latest/download/ldid_linux_x86_64" -o /tmp/ldid
-          chmod +x /tmp/ldid
-          sudo mv /tmp/ldid /usr/local/bin/ldid
+      - name: Install Pillow & LIEF
+        run: pip3 install --break-system-packages --quiet pillow lief
 
-          # دابەزاندنی iOS SDK
-          git clone --depth 1 https://github.com/xybp888/iOS-SDKs.git /tmp/sdks
-          mkdir -p /tmp/ios_sdk
-          cp -r /tmp/sdks/iPhoneOS14.5.sdk/* /tmp/ios_sdk/ 2>/dev/null || cp -r /tmp/sdks/iPhoneOS*.sdk/* /tmp/ios_sdk/
-
-      - name: Build Signed libashte.dylib
+      - name: Run script
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
+          BRANCH: ${{ github.ref_name }}
+          FROM_TAG: ${{ inputs.from_tag }}
           TO_TAG: ${{ inputs.to_tag }}
+          NEW_LOGO: logo.png
+          MENU_ICON: menu_icon.png
           MENU_TITLE: ${{ inputs.menu_title }}
+          MENU_COLOR_HEX: ${{ inputs.menu_color_hex }}
+          MENU_MODERN: ${{ inputs.menu_modern }}
+          DYLIB_ONLY: ${{ inputs.dylib_only }}
+          IPA_LINK: ${{ inputs.ipa_link }}
+          PAGE_LINK: ${{ inputs.page_link }}
         run: |
-          mkdir -p dylib_out work
-          ICON_B64="$(python3 -c 'import base64,io; from PIL import Image; im=Image.open("menu_icon.png").convert("RGBA").resize((120,120),Image.LANCZOS); b=io.BytesIO(); im.save(b,"PNG"); print(base64.b64encode(b.getvalue()).decode())')"
-
-          cat > work/ashte_hook.m <<EOF
-          #import <UIKit/UIKit.h>
-          #import <QuartzCore/QuartzCore.h>
-          #import <objc/runtime.h>
-
-          static NSString *const kNewTitle = @"${MENU_TITLE}";
-          static NSString *const kEmbeddedIconB64 = @"${ICON_B64}";
-
-          static UIImage *getMyLogo(void) {
-              static UIImage *cached = nil;
-              static dispatch_once_t onceToken;
-              dispatch_once(&onceToken, ^{
-                  NSData *d = [[NSData alloc] initWithBase64EncodedString:kEmbeddedIconB64 options:NSDataBase64DecodingIgnoreUnknownCharacters];
-                  if (d) cached = [UIImage imageWithData:d scale:2.0];
-              });
-              return cached;
-          }
-
-          static BOOL isCheckoverText(NSString *s) {
-              if (!s || s.length == 0) return NO;
-              return ([s rangeOfString:@"Check0ver" options:NSCaseInsensitiveSearch].location != NSNotFound ||
-                      [s rangeOfString:@"Checkover" options:NSCaseInsensitiveSearch].location != NSNotFound);
-          }
-
-          static void replaceCheckoverLogoInView(UIView *view, int depth) {
-              if (!view || depth > 5) return;
-              UIImage *logo = getMyLogo();
-              if (!logo) return;
-
-              for (UIView *sub in view.subviews) {
-                  CGSize sz = sub.bounds.size;
-                  BOOL isLogoBox = (sz.width >= 18 && sz.width <= 120 && sz.height >= 18 && sz.height <= 120);
-                  if (isLogoBox) {
-                      if ([sub isKindOfClass:[UIImageView class]]) {
-                          UIImageView *iv = (UIImageView *)sub;
-                          if (iv.image != logo) {
-                              iv.image = logo;
-                              iv.contentMode = UIViewContentModeScaleAspectFill;
-                              iv.layer.cornerRadius = MIN(sz.width, sz.height) * 0.25;
-                              iv.clipsToBounds = YES;
-                          }
-                      } else if ([sub isKindOfClass:[UIButton class]]) {
-                          UIButton *btn = (UIButton *)sub;
-                          if (sub.frame.origin.x < 120 && ([btn imageForState:UIControlStateNormal] || [btn backgroundImageForState:UIControlStateNormal])) {
-                              [btn setImage:logo forState:UIControlStateNormal];
-                              [btn setBackgroundImage:nil forState:UIControlStateNormal];
-                              btn.imageView.contentMode = UIViewContentModeScaleAspectFill;
-                              btn.layer.cornerRadius = MIN(sz.width, sz.height) * 0.25;
-                              btn.clipsToBounds = YES;
-                          }
-                      } else if (sub.layer.contents != nil && sub.subviews.count == 0 && sub.frame.origin.x < 120) {
-                          sub.layer.contents = (__bridge id)logo.CGImage;
-                          sub.layer.contentsGravity = kCAGravityResizeAspectFill;
-                          sub.layer.cornerRadius = MIN(sz.width, sz.height) * 0.25;
-                          sub.layer.masksToBounds = YES;
-                      }
-                  }
-                  replaceCheckoverLogoInView(sub, depth + 1);
-              }
-          }
-
-          static void (*orig_setText)(UILabel *, SEL, NSString *) = NULL;
-          static void hooked_setText(UILabel *self, SEL _cmd, NSString *text) {
-              BOOL matched = isCheckoverText(text);
-              if (matched) text = kNewTitle;
-              if (orig_setText) orig_setText(self, _cmd, text);
-
-              if (matched || (text && [text isEqualToString:kNewTitle])) {
-                  dispatch_async(dispatch_get_main_queue(), ^{
-                      replaceCheckoverLogoInView(self.superview, 0);
-                      replaceCheckoverLogoInView(self.superview.superview, 0);
-                      replaceCheckoverLogoInView(self.superview.superview.superview, 0);
-                  });
-              }
-          }
-
-          static void (*orig_setTitle)(UIButton *, SEL, NSString *, UIControlState) = NULL;
-          static void hooked_setTitle(UIButton *self, SEL _cmd, NSString *title, UIControlState state) {
-              BOOL matched = isCheckoverText(title);
-              if (matched) title = kNewTitle;
-              if (orig_setTitle) orig_setTitle(self, _cmd, title, state);
-
-              if (matched) {
-                  dispatch_async(dispatch_get_main_queue(), ^{
-                      replaceCheckoverLogoInView(self.superview, 0);
-                      replaceCheckoverLogoInView(self.superview.superview, 0);
-                  });
-              }
-          }
-
-          static void (*orig_setImage)(UIImageView *, SEL, UIImage *) = NULL;
-          static void hooked_setImage(UIImageView *self, SEL _cmd, UIImage *image) {
-              UIImage *logo = getMyLogo();
-              if (image && logo && image != logo) {
-                  UIView *p = self.superview; int lvl = 0;
-                  while (p && lvl < 5) {
-                      NSString *c = NSStringFromClass([p class]).lowercaseString ?: @"";
-                      if ([c containsString:@"menu"] || [c containsString:@"check"] || [c containsString:@"ig"] || [c containsString:@"mod"] || [c containsString:@"popup"]) {
-                          CGSize sz = self.bounds.size;
-                          if ((sz.width >= 18 && sz.width <= 120 && sz.height >= 18 && sz.height <= 120) ||
-                              (fabs(image.size.width - image.size.height) < 5.0 && image.size.width >= 20 && image.size.width <= 160)) {
-                              image = logo;
-                              self.contentMode = UIViewContentModeScaleAspectFill;
-                              self.layer.cornerRadius = (sz.width > 0 ? MIN(sz.width, sz.height) : 40.0) * 0.25;
-                              self.clipsToBounds = YES;
-                          }
-                          break;
-                      }
-                      p = p.superview; lvl++;
-                  }
-              }
-              if (orig_setImage) orig_setImage(self, _cmd, image);
-          }
-
-          __attribute__((constructor))
-          static void initAshteCleanHook(void) {
-              static dispatch_once_t onceToken;
-              dispatch_once(&onceToken, ^{
-                  Method mText = class_getInstanceMethod([UILabel class], @selector(setText:));
-                  if (mText) { orig_setText = (void *)method_getImplementation(mText); method_setImplementation(mText, (IMP)hooked_setText); }
-
-                  Method mTitle = class_getInstanceMethod([UIButton class], @selector(setTitle:forState:));
-                  if (mTitle) { orig_setTitle = (void *)method_getImplementation(mTitle); method_setImplementation(mTitle, (IMP)hooked_setTitle); }
-
-                  Method mImg = class_getInstanceMethod([UIImageView class], @selector(setImage:));
-                  if (mImg) { orig_setImage = (void *)method_getImplementation(mImg); method_setImplementation(mImg, (IMP)hooked_setImage); }
-              });
-          }
-          EOF
-
-          clang -target arm64-apple-ios12.0 -isysroot /tmp/ios_sdk -fuse-ld=lld -dynamiclib \
-            -framework UIKit -framework Foundation -framework CoreGraphics -framework QuartzCore \
-            -install_name "@executable_path/Frameworks/libashte.dylib" \
-            work/ashte_hook.m -o dylib_out/libashte.dylib
-
-          ldid -S dylib_out/libashte.dylib
-
-          gh release view "$TO_TAG" -R "$REPO" >/dev/null 2>&1 || gh release create "$TO_TAG" -R "$REPO" -t "$TO_TAG" -n "Dylib"
-          gh release upload "$TO_TAG" dylib_out/libashte.dylib -R "$REPO" --clobber
+          bash ./ipa-rebrand.sh
 
       - name: Upload libashte.dylib as artifact
+        if: always()
         uses: actions/upload-artifact@v4
         with:
           name: libashte-dylib
           path: dylib_out/libashte.dylib
+          if-no-files-found: ignore
+
+      - name: Commit ashte.json, img and imgg
+        run: |
+          if [ ! -f ashte.json ]; then
+            echo "::warning::ashte.json was not created. Open the 'Run script' log and read the lines after '== Building ashte.json'"
+            exit 0
+          fi
+          mkdir -p img imgg
+          git config user.name "github-actions"
+          git config user.email "github-actions@users.noreply.github.com"
+          git add ashte.json img imgg
+          if git diff --cached --quiet; then
+            echo "No changes in ashte.json / images"
+          else
+            git commit -m "Update ashte.json"
+            git pull --rebase -X theirs || true
+            git push
+          fi
