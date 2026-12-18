@@ -9,234 +9,1015 @@ GAME="${GAME:-all}"
 SKIP_EXISTING="${SKIP_EXISTING:-true}"
 IPA_LINK="${IPA_LINK:-}"
 PAGE_LINK="${PAGE_LINK:-}"
+
+if [[ -n "${IPA_LINK//[[:space:]]/}" ]]; then
+  _split="$(python3 - "$IPA_LINK" <<'PYL'
+import sys, re
+raw = sys.argv[1]
+urls = re.findall(r'https?://[^\s,;<>"]+', raw)
+if not urls:
+    print(raw.strip().split()[0] + "\t-")
+else:
+    ipa = next((u for u in urls if re.search(r'\.ipa($|[?#])', u, re.I) or '/releases/download/' in u), urls[0])
+    rest = [u for u in urls if u != ipa]
+    print(ipa + "\t" + (rest[0] if rest else "-"))
+PYL
+)"
+  IPA_LINK="${_split%%$'\t'*}"
+  _extra="${_split#*$'\t'}"
+  if [[ "$_extra" != "-" && -z "$PAGE_LINK" ]]; then PAGE_LINK="$_extra"; fi
+else
+  IPA_LINK=""
+fi
+
+LINK_FILE=""
+DIRECT_URL=""
+SRC_REPO=""
+if [[ -n "$IPA_LINK" ]]; then
+  SKIP_EXISTING="false"
+  case "$IPA_LINK" in
+    https://github.com/*/releases/download/*/*)
+      SRC_REPO="${IPA_LINK#https://github.com/}"
+      SRC_REPO="${SRC_REPO%%/releases/*}"
+      rest="${IPA_LINK#*/releases/download/}"
+      FROM_TAG="$(python3 -c 'import sys,urllib.parse as u;print(u.unquote(sys.argv[1]))' "${rest%%/*}")"
+      LINK_FILE="$(python3 -c 'import sys,urllib.parse as u;print(u.unquote(sys.argv[1]))' "${rest#*/}")"
+      echo "== GitHub release link: repo=$SRC_REPO tag=$FROM_TAG file=$LINK_FILE"
+      ;;
+    http://*|https://*)
+      DIRECT_URL="$IPA_LINK"
+      echo "== Direct link mode"
+      ;;
+    *)
+      echo "Bad link. It must start with http:// or https://"
+      exit 1
+      ;;
+  esac
+fi
+
+NEW_LOGO="${NEW_LOGO:-logo.png}"
 MENU_TITLE="${MENU_TITLE:-AshteMobile}"
 MENU_ICON="${MENU_ICON:-menu_icon.png}"
-NEW_LOGO="${NEW_LOGO:-logo.png}"
+MENU_COLOR_HEX="${MENU_COLOR_HEX:-1E64E8}"
+MENU_MODERN="${MENU_MODERN:-true}"
+if [[ "$MENU_MODERN" == "true" ]]; then MODERN_FLAG=1; else MODERN_FLAG=0; fi
+TELEGRAM_URL="${TELEGRAM_URL:-https://t.me/ashtemobile}"
 
 if [[ ! -f "$MENU_ICON" ]]; then
-  if [[ -f "$NEW_LOGO" ]]; then MENU_ICON="$NEW_LOGO"; else echo "Menu icon not found"; exit 1; fi
+  if [[ -f "$NEW_LOGO" ]]; then
+    MENU_ICON="$NEW_LOGO"
+  else
+    echo "Menu icon not found: $MENU_ICON"
+    exit 1
+  fi
 fi
+
+resize() {
+  python3 - "$1" "$2" "$3" "$4" <<'PYR'
+import sys
+from PIL import Image
+src, w, h, dst = sys.argv[1], int(sys.argv[2]), int(sys.argv[3]), sys.argv[4]
+Image.open(src).convert("RGBA").resize((w, h), Image.LANCZOS).save(dst, "PNG")
+PYR
+}
 
 WORK="$(pwd)/work"
 rm -rf "$WORK"
-mkdir -p "$WORK/in" "$WORK/out" dylib_out
-
-if ! command -v insert_dylib >/dev/null 2>&1; then
-  git clone --depth 1 https://github.com/tyilo/insert_dylib.git "$WORK/insert_dylib"
-  clang -O3 "$WORK/insert_dylib/insert_dylib/main.c" -o /usr/local/bin/insert_dylib
-fi
+mkdir -p "$WORK/in" "$WORK/out"
 
 ICON_B64="$(python3 - "$MENU_ICON" <<'PYB64'
 import sys, io, base64
 from PIL import Image
-im = Image.open(sys.argv[1]).convert("RGBA").resize((120, 120), Image.LANCZOS)
+im = Image.open(sys.argv[1]).convert("RGBA").resize((128, 128), Image.LANCZOS)
 buf = io.BytesIO()
 im.save(buf, "PNG", optimize=True)
 print(base64.b64encode(buf.getvalue()).decode("ascii"))
 PYB64
 )"
 
+read -r R_FLT G_FLT B_FLT HR_FLT HG_FLT HB_FLT < <(python3 - "$MENU_COLOR_HEX" <<'PY'
+import sys
+h = sys.argv[1].lstrip('#').strip()
+if len(h) != 6:
+    h = "1E64E8"
+r, g, b = int(h[0:2], 16)/255.0, int(h[2:4], 16)/255.0, int(h[4:6], 16)/255.0
+print(f"{r:.4f} {g:.4f} {b:.4f} {r*0.75:.4f} {g*0.75:.4f} {b*0.75:.4f}")
+PY
+)
+
 cat > "$WORK/ashte_hook.m" <<EOF
 #import <UIKit/UIKit.h>
 #import <objc/runtime.h>
 
 static NSString *const kNewTitle = @"${MENU_TITLE}";
+static NSString *const kTelegramURL = @"${TELEGRAM_URL}";
 static NSString *const kEmbeddedIconB64 = @"${ICON_B64}";
+static const double kAutoTelegramDelay = 6.0; // seconds after the game becomes active (0 or less turns it off)
+static const double kSweepInterval = 0.25;    // light check of the menu, a few times per second
 
-static UIImage *getMyLogo(void) {
-    static UIImage *cached = nil;
+static UIImage *getCustomMenuIcon(void) {
+    static UIImage *cachedIcon = nil;
     static dispatch_once_t onceToken;
     dispatch_once(&onceToken, ^{
-        NSData *d = [[NSData alloc] initWithBase64EncodedString:kEmbeddedIconB64 options:NSDataBase64DecodingIgnoreUnknownCharacters];
-        if (d) cached = [UIImage imageWithData:d scale:2.0];
+        NSString *p = [[NSBundle mainBundle] pathForResource:@"ashte_menu_icon" ofType:@"png"];
+        if (p) {
+            cachedIcon = [UIImage imageWithContentsOfFile:p];
+        }
+        if (!cachedIcon && kEmbeddedIconB64.length > 0) {
+            NSData *d = [[NSData alloc] initWithBase64EncodedString:kEmbeddedIconB64 options:NSDataBase64DecodingIgnoreUnknownCharacters];
+            if (d) {
+                cachedIcon = [UIImage imageWithData:d scale:2.0];
+            }
+        }
     });
-    return cached;
+    return cachedIcon;
 }
 
-static BOOL isTargetText(NSString *s) {
-    if (!s || s.length == 0) return NO;
-    return ([s rangeOfString:@"Check0ver" options:NSCaseInsensitiveSearch].location != NSNotFound ||
-            [s rangeOfString:@"Checkover" options:NSCaseInsensitiveSearch].location != NSNotFound ||
-            [s rangeOfString:@"iOSGods" options:NSCaseInsensitiveSearch].location != NSNotFound);
+// ---------- name ----------
+
+static NSString *ashteRebrandText(NSString *s) {
+    if (s.length == 0 || s.length > 80) return s;
+    NSArray<NSString *> *olds = @[@"Made for iOSGods.com", @"Check0ver Team", @"Checkover Team"];
+    NSString *out = s;
+    for (NSString *o in olds) {
+        if ([out rangeOfString:o options:NSCaseInsensitiveSearch].location != NSNotFound) {
+            out = [out stringByReplacingOccurrencesOfString:o withString:kNewTitle options:NSCaseInsensitiveSearch range:NSMakeRange(0, out.length)];
+        }
+    }
+    return out;
 }
 
-// گۆڕینی هەموو وێنە و لۆگۆکانی ناو سەرەوەی مینیوەکە (Header) بە خێرایی سفر چرکە
-static void patchMenuHeader(UIView *view, int depth) {
-    if (!view || depth > 5) return;
-    UIImage *logo = getMyLogo();
-    if (!logo) return;
+// ---------- logo ----------
 
-    for (UIView *sub in view.subviews) {
-        CGSize sz = sub.bounds.size;
-        // لۆگۆکەی سەرەوەی مینیوەکە قەبارەکەی لە نێوان 20 بۆ 95 پیکسڵدایە
-        if (sz.width >= 20 && sz.width <= 95 && sz.height >= 20 && sz.height <= 95) {
-            if ([sub isKindOfClass:[UIImageView class]]) {
-                UIImageView *iv = (UIImageView *)sub;
-                if (iv.image != logo) {
-                    iv.image = logo;
-                    iv.contentMode = UIViewContentModeScaleAspectFill;
-                    iv.layer.cornerRadius = MIN(sz.width, sz.height) * 0.25;
-                    iv.clipsToBounds = YES;
-                }
-            } else if ([sub isKindOfClass:[UIButton class]]) {
-                UIButton *btn = (UIButton *)sub;
-                // ئاگاداربە دوگمەی دڵەکە (Heart) لای ڕاستە، لۆگۆکە لای چەپە (x < 100)
-                if (sub.frame.origin.x < 100) {
-                    [btn setImage:logo forState:UIControlStateNormal];
-                    [btn setBackgroundImage:nil forState:UIControlStateNormal];
-                    btn.imageView.contentMode = UIViewContentModeScaleAspectFill;
-                    btn.layer.cornerRadius = MIN(sz.width, sz.height) * 0.25;
-                    btn.clipsToBounds = YES;
+static UIView *ashteMenuPanelRoot(UIView *view) {
+    UIWindow *win = view.window;
+    if (!win) return nil;
+    CGSize ws = win.bounds.size;
+    UIView *best = nil;
+    for (UIView *p = view.superview; p && p != win; p = p.superview) {
+        CGSize ps = p.bounds.size;
+        if (ps.width < ws.width * 0.92 && ps.height < ws.height * 0.92) best = p; else break;
+    }
+    if (!best) return nil;
+    CGSize bs = best.bounds.size;
+    if (bs.width < ws.width * 0.30 || bs.height < ws.height * 0.08) return nil;
+    return best;
+}
+
+static void ashteSwapMenuHeaderLogo(UIView *v, UIView *root, UIImage *img) {
+    CGRect r = [v convertRect:v.bounds toView:root];
+    BOOL inHeader = (r.origin.y < 30.0 && CGRectGetMaxY(r) < 75.0 && CGRectGetMidX(r) < root.bounds.size.width * 0.5);
+    BOOL okSize = (r.size.width >= 30.0 && r.size.width <= 150.0 && r.size.height >= 24.0 && r.size.height <= 120.0);
+    if (!inHeader || !okSize) return;
+    if ([v isKindOfClass:[UIImageView class]]) {
+        UIImageView *iv = (UIImageView *)v;
+        if (iv.image != img) { iv.image = img; iv.contentMode = UIViewContentModeScaleAspectFit; }
+    } else if ([v isKindOfClass:[UIButton class]]) {
+        UIButton *b = (UIButton *)v;
+        UIImage *cur = [b imageForState:UIControlStateNormal];
+        if (cur && cur != img) [b setImage:img forState:UIControlStateNormal];
+    } else if (v.layer.contents) {
+        id target = (__bridge id)img.CGImage;
+        if (v.layer.contents != target) { v.layer.contents = target; v.layer.contentsGravity = kCAGravityResizeAspect; }
+    }
+}
+
+// ---------- one light pass over the views ----------
+
+static void ashteSweepView(UIView *v, UIImage *icon, int depth) {
+    if (!v || v.hidden || depth > 40) return;
+    if ([v isKindOfClass:[UILabel class]]) {
+        UILabel *lbl = (UILabel *)v;
+        NSString *t = lbl.text;
+        if (t.length > 0 && t.length <= 80) {
+            NSString *n = ashteRebrandText(t);
+            if (![n isEqualToString:t]) {
+                NSMutableAttributedString *m = [lbl.attributedText mutableCopy];
+                if (m && m.length > 0) {
+                    [m replaceCharactersInRange:NSMakeRange(0, m.length) withString:n];
+                    lbl.attributedText = m;
+                } else {
+                    lbl.text = n;
                 }
             }
         }
-        patchMenuHeader(sub, depth + 1);
-    }
-}
-
-// ١. گرتنی نووسین لە چرکەی دروستبووندا
-static void (*orig_setText)(UILabel *, SEL, NSString *) = NULL;
-static void hooked_setText(UILabel *self, SEL _cmd, NSString *text) {
-    BOOL matched = isTargetText(text);
-    if (matched) {
-        text = kNewTitle;
-    }
-    if (orig_setText) orig_setText(self, _cmd, text);
-
-    if (matched || (text && [text isEqualToString:kNewTitle])) {
-        patchMenuHeader(self.superview, 0);
-        patchMenuHeader(self.superview.superview, 0);
-        patchMenuHeader(self.superview.superview.superview, 0);
-    }
-}
-
-static void (*orig_setAttrText)(UILabel *, SEL, NSAttributedString *) = NULL;
-static void hooked_setAttrText(UILabel *self, SEL _cmd, NSAttributedString *attrText) {
-    BOOL matched = (attrText && isTargetText(attrText.string));
-    if (matched) {
-        NSMutableAttributedString *m = [attrText mutableCopy];
-        [m replaceCharactersInRange:NSMakeRange(0, m.length) withString:kNewTitle];
-        attrText = m;
-    }
-    if (orig_setAttrText) orig_setAttrText(self, _cmd, attrText);
-
-    if (matched) {
-        patchMenuHeader(self.superview, 0);
-        patchMenuHeader(self.superview.superview, 0);
-        patchMenuHeader(self.superview.superview.superview, 0);
-    }
-}
-
-// ٢. گرتنی کاتی دروستبوونی UIImageView بە initWithImage: (ئەوەی لە وێنەکەتدا بەکارهاتووە!)
-static id (*orig_initWithImage)(UIImageView *, SEL, UIImage *) = NULL;
-static id hooked_initWithImage(UIImageView *self, SEL _cmd, UIImage *image) {
-    UIImageView *iv = orig_initWithImage ? orig_initWithImage(self, _cmd, image) : self;
-    UIImage *logo = getMyLogo();
-    if (iv && image && logo && image != logo) {
-        // ئەگەر وێنەکە لۆگۆی چوارگۆشەی مینیو بوو (وەک 40x40 یان 60x60 یان 100x100)
-        if (fabs(image.size.width - image.size.height) < 5.0 &&
-            image.size.width >= 24 && image.size.width <= 150) {
-            dispatch_async(dispatch_get_main_queue(), ^{
-                UIView *p = iv.superview;
-                int lvl = 0;
-                while (p && lvl < 5) {
-                    NSString *c = NSStringFromClass([p class]).lowercaseString ?: @"";
-                    if ([c containsString:@"menu"] || [c containsString:@"check"] || [c containsString:@"ig"] || [c containsString:@"mod"] || [c containsString:@"popup"]) {
-                        iv.image = logo;
-                        iv.contentMode = UIViewContentModeScaleAspectFill;
-                        iv.layer.cornerRadius = MIN(iv.bounds.size.width, iv.bounds.size.height) * 0.25;
-                        iv.clipsToBounds = YES;
-                        break;
-                    }
-                    p = p.superview;
-                    lvl++;
-                }
-            });
+    } else if (icon) {
+        CGSize s = v.bounds.size;
+        if (s.width >= 30.0 && s.width <= 150.0 && s.height >= 24.0 && s.height <= 120.0) {
+            BOOL candidate = NO;
+            if ([v isKindOfClass:[UIImageView class]]) {
+                UIImage *cur = ((UIImageView *)v).image;
+                candidate = (cur != nil && cur != icon);
+            } else if ([v isKindOfClass:[UIButton class]]) {
+                UIImage *cur = [(UIButton *)v imageForState:UIControlStateNormal];
+                candidate = (cur != nil && cur != icon);
+            } else {
+                candidate = (v.layer.contents != nil && v.subviews.count == 0);
+            }
+            if (candidate) {
+                UIView *root = ashteMenuPanelRoot(v);
+                if (root) ashteSwapMenuHeaderLogo(v, root, icon);
+            }
         }
     }
-    return iv;
+    for (UIView *sub in v.subviews) ashteSweepView(sub, icon, depth + 1);
 }
 
-// ٣. گرتنی layoutSubviews تا پێش ئەوەی مینیوەکە لەسەر شاشە دەربکەوێت لۆگۆ و ناوەکە بگۆڕێت
-static void (*orig_layoutSubviews)(UIView *, SEL) = NULL;
-static void hooked_layoutSubviews(UIView *self, SEL _cmd) {
-    if (orig_layoutSubviews) orig_layoutSubviews(self, _cmd);
-    NSString *c = NSStringFromClass([self class]).lowercaseString ?: @"";
-    if ([c containsString:@"igmenu"] || [c containsString:@"check0ver"] || [c containsString:@"modmenu"] || [c containsString:@"igamegod"]) {
-        patchMenuHeader(self, 0);
+static NSArray<UIWindow *> *getAllWindows(void) {
+    NSMutableSet *set = [NSMutableSet set];
+    UIApplication *app = [UIApplication sharedApplication];
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+    if (app.windows) [set addObjectsFromArray:app.windows];
+    if (app.keyWindow) [set addObject:app.keyWindow];
+#pragma clang diagnostic pop
+    if (@available(iOS 13.0, *)) {
+        for (UIScene *scene in app.connectedScenes) {
+            if ([scene isKindOfClass:[UIWindowScene class]] && ((UIWindowScene *)scene).windows)
+                [set addObjectsFromArray:((UIWindowScene *)scene).windows];
+        }
     }
+    return [set allObjects];
+}
+
+static void ashteSweepAll(void) {
+    UIApplication *app = [UIApplication sharedApplication];
+    if (!app || app.applicationState != UIApplicationStateActive) return;
+    UIImage *icon = getCustomMenuIcon();
+    for (UIWindow *w in getAllWindows()) ashteSweepView(w, icon, 0);
+}
+
+// ---------- open Telegram once, after the game has started ----------
+
+static void openTelegramChannel(void) {
+    NSURL *url = [NSURL URLWithString:kTelegramURL];
+    if (!url) return;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        UIApplication *app = [UIApplication sharedApplication];
+        if ([app respondsToSelector:@selector(openURL:options:completionHandler:)]) {
+            [app openURL:url options:@{} completionHandler:nil];
+        } else {
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+            [app openURL:url];
+#pragma clang diagnostic pop
+        }
+    });
+}
+
+static void scheduleAutoTelegram(void) {
+    if (kAutoTelegramDelay <= 0.0) return;
+    static dispatch_once_t autoOnce;
+    dispatch_once(&autoOnce, ^{
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(kAutoTelegramDelay * NSEC_PER_SEC)),
+                       dispatch_get_main_queue(), ^{
+            openTelegramChannel();
+        });
+    });
 }
 
 __attribute__((constructor))
-static void initInstantHook(void) {
+static void initAshteHook(void) {
     static dispatch_once_t onceToken;
     dispatch_once(&onceToken, ^{
-        Method mText = class_getInstanceMethod([UILabel class], @selector(setText:));
-        if (mText) { orig_setText = (void *)method_getImplementation(mText); method_setImplementation(mText, (IMP)hooked_setText); }
-
-        Method mAttr = class_getInstanceMethod([UILabel class], @selector(setAttributedText:));
-        if (mAttr) { orig_setAttrText = (void *)method_getImplementation(mAttr); method_setImplementation(mAttr, (IMP)hooked_setAttrText); }
-
-        Method mInitImg = class_getInstanceMethod([UIImageView class], @selector(initWithImage:));
-        if (mInitImg) { orig_initWithImage = (void *)method_getImplementation(mInitImg); method_setImplementation(mInitImg, (IMP)hooked_initWithImage); }
-
-        Method mLayout = class_getInstanceMethod([UIView class], @selector(layoutSubviews));
-        if (mLayout) { orig_layoutSubviews = (void *)method_getImplementation(mLayout); method_setImplementation(mLayout, (IMP)hooked_layoutSubviews); }
+        __block id autoToken = nil;
+        autoToken = [[NSNotificationCenter defaultCenter] addObserverForName:UIApplicationDidBecomeActiveNotification
+                                                                       object:nil
+                                                                        queue:[NSOperationQueue mainQueue]
+                                                                   usingBlock:^(NSNotification * _Nonnull note) {
+            if (autoToken) { [[NSNotificationCenter defaultCenter] removeObserver:autoToken]; autoToken = nil; }
+            scheduleAutoTelegram();
+        }];
+        [[NSNotificationCenter defaultCenter] addObserverForName:UIWindowDidBecomeVisibleNotification
+                                                          object:nil
+                                                           queue:[NSOperationQueue mainQueue]
+                                                      usingBlock:^(NSNotification * _Nonnull note) {
+            ashteSweepAll();
+        }];
+        dispatch_async(dispatch_get_main_queue(), ^{
+            if ([UIApplication sharedApplication].applicationState == UIApplicationStateActive) scheduleAutoTelegram();
+            [NSTimer scheduledTimerWithTimeInterval:kSweepInterval repeats:YES block:^(NSTimer * _Nonnull timer) {
+                ashteSweepAll();
+            }];
+        });
     });
 }
 EOF
 
-echo "== Compiling libashte.dylib"
+echo "== Compiling Universal iOS ARM64 Hook (libashte.dylib) with Embedded Logo"
 SDK_PATH="$(xcrun --sdk iphoneos --show-sdk-path)"
 xcrun --sdk iphoneos clang -arch arm64 -dynamiclib \
   -isysroot "$SDK_PATH" \
   -miphoneos-version-min=12.0 \
   -framework UIKit -framework Foundation -framework CoreGraphics \
+  -framework QuartzCore -framework WebKit -framework SafariServices \
   -install_name "@executable_path/Frameworks/libashte.dylib" \
   "$WORK/ashte_hook.m" -o "$WORK/libashte.dylib"
 
-codesign -f -s - "$WORK/libashte.dylib" || true
+mkdir -p dylib_out
 cp "$WORK/libashte.dylib" dylib_out/libashte.dylib
 
 if [[ "${DYLIB_ONLY:-false}" == "true" ]]; then
-  gh release view "$TO_TAG" -R "$REPO" >/dev/null 2>&1 || gh release create "$TO_TAG" -R "$REPO" -t "$TO_TAG" -n "Dylib"
+  echo "== DYLIB_ONLY: uploading libashte.dylib to release $TO_TAG and stopping"
+  gh release view "$TO_TAG" -R "$REPO" >/dev/null 2>&1 || \
+    gh release create "$TO_TAG" -R "$REPO" -t "$TO_TAG" -n "Rebranded IPAs"
   gh release upload "$TO_TAG" dylib_out/libashte.dylib -R "$REPO" --clobber
-  echo "Done! libashte.dylib uploaded."
+  echo "Done. Download: https://github.com/$REPO/releases/download/$TO_TAG/libashte.dylib"
   exit 0
 fi
 
-gh release view "$TO_TAG" -R "$REPO" >/dev/null 2>&1 || gh release create "$TO_TAG" -R "$REPO" -t "$TO_TAG" -n "Rebranded IPAs"
+gh release view "$TO_TAG" -R "$REPO" >/dev/null 2>&1 || \
+  gh release create "$TO_TAG" -R "$REPO" -t "$TO_TAG" -n "Rebranded IPAs"
+
+EXISTING="$WORK/existing.txt"
+: > "$EXISTING"
+if [[ "$SKIP_EXISTING" == "true" && "$GAME" == "all" ]]; then
+  gh release view "$TO_TAG" -R "$REPO" --json assets -q '.assets[].name' >"$EXISTING" 2>/dev/null || true
+fi
+
+cat > "$WORK/make_source.py" <<'PYSRC'
+import os, sys, json, re, plistlib, hashlib, difflib, datetime
+import urllib.request, urllib.parse
+
+WORK = os.environ["WORK"]
+REPO = os.environ["REPO"]
+TAG = os.environ["TO_TAG"]
+BRANCH = os.environ.get("BRANCH", "main")
+OUT_JSON = os.environ.get("SOURCE_FILE", "ashte.json")
+RAW = "https://raw.githubusercontent.com/%s/%s" % (REPO, BRANCH)
+REL = "https://github.com/%s/releases/download/%s" % (REPO, urllib.parse.quote(TAG))
+UA = {"User-Agent": "Mozilla/5.0"}
+NOW = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%S+00:00")
+
+DEFAULTS = {
+    "name": "Ashtemobile",
+    "subtitle": "A source for all of my apps & games",
+    "description": "Welcome to my source! Here you'll find all of my apps.",
+    "iconURL": "https://ashtemobile.site/logo.png",
+    "website": "https://ashtemobile.site/",
+    "patreonURL": "https://ashtemobile.site/Ashtemobile.json",
+    "tintColor": "#ff007f",
+    "featuredApps": [],
+    "headerURL": "https://ashtemobile.site/logo.png",
+}
+
+def fetch(url, timeout=40):
+    try:
+        req = urllib.request.Request(url, headers=UA)
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            return r.read()
+    except Exception as e:
+        print("  fetch failed: %s (%s)" % (url, e))
+        return None
+
+def fetch_json(url):
+    b = fetch(url)
+    if not b:
+        return None
+    try:
+        return json.loads(b.decode("utf-8"))
+    except Exception:
+        return None
+
+def save(path, url):
+    b = fetch(url)
+    if not b:
+        return False
+    with open(path, "wb") as f:
+        f.write(b)
+    return True
+
+def norm(s):
+    return re.sub(r"[^a-z0-9]", "", (s or "").lower())
+
+def appstore(bundle, name):
+    j = fetch_json("https://itunes.apple.com/lookup?bundleId=%s&country=us&entity=software"
+                   % urllib.parse.quote(bundle))
+    if j and j.get("resultCount"):
+        return j["results"][0]
+    if name:
+        j = fetch_json("https://itunes.apple.com/search?term=%s&country=us&entity=software&limit=5"
+                       % urllib.parse.quote(name))
+        best, score = None, 0.0
+        for r in (j or {}).get("results", []):
+            s = difflib.SequenceMatcher(None, norm(name), norm(r.get("trackName"))).ratio()
+            if s > score:
+                best, score = r, s
+        if best and score >= 0.8:
+            return best
+    return None
+
+def read_info_file(plist_path):
+    try:
+        with open(plist_path, "rb") as f:
+            return plistlib.loads(f.read())
+    except Exception as e:
+        print("  cannot read Info.plist (%s)" % e)
+    return {}
+
+IMG_EXT = (".jpg", ".jpeg", ".png", ".webp")
+IMG_RE = r"\.(?:jpe?g|png|webp)(?:$|[?#])"
+PAGE_LINK = os.environ.get("PAGE_LINK", "").strip()
+
+def store_by_id(app_id):
+    j = fetch_json("https://itunes.apple.com/lookup?id=%s&country=us" % app_id)
+    if j and j.get("resultCount"):
+        return j["results"][0]
+    return None
+
+def meta(html, key):
+    k = re.escape(key)
+    for pat in (r'<meta[^>]+(?:property|name)=["\']%s["\'][^>]*content=["\']([^"\']+)["\']' % k,
+                r'<meta[^>]+content=["\']([^"\']+)["\'][^>]*(?:property|name)=["\']%s["\']' % k):
+        m = re.search(pat, html, re.I)
+        if m:
+            return m.group(1).strip()
+    return None
+
+def json_images(node, out):
+    if isinstance(node, dict):
+        for k, v in node.items():
+            if k.lower() in ("image", "screenshot", "screenshots", "thumbnailurl"):
+                for s in (v if isinstance(v, list) else [v]):
+                    if isinstance(s, str):
+                        out.append(s)
+                    elif isinstance(s, dict) and isinstance(s.get("url"), str):
+                        out.append(s["url"])
+            else:
+                json_images(v, out)
+    elif isinstance(node, list):
+        for v in node:
+            json_images(v, out)
+
+def scrape_page(url):
+    res = {"store": None, "icon": None, "shots": []}
+    appid = r"apps\.apple\.com/[^\s\"'<>]*?/id(\d+)"
+    m = re.search(appid, url)
+    if m:
+        res["store"] = store_by_id(m.group(1))
+        if res["store"]:
+            return res
+    b = fetch(url)
+    if not b:
+        return res
+    html = b.decode("utf-8", "ignore")
+    m = re.search(appid, html)
+    if m:
+        res["store"] = store_by_id(m.group(1))
+
+    imgs = []
+    ogimg = meta(html, "og:image") or meta(html, "twitter:image")
+    for u in re.findall(r'<img[^>]+(?:src|data-src)=["\']([^"\']+)["\']', html, re.I):
+        imgs.append(u)
+    for blk in re.findall(r'<script[^>]+application/ld\+json[^>]*>(.*?)</script>', html, re.S | re.I):
+        try:
+            json_images(json.loads(blk), imgs)
+        except Exception:
+            pass
+    seen, clean = set(), []
+    for u in imgs:
+        u = urllib.parse.urljoin(url, u.strip())
+        if u in seen or not re.search(IMG_RE, u, re.I) or re.search(r"logo|favicon|avatar|sprite|banner", u, re.I):
+            continue
+        seen.add(u)
+        clean.append(u)
+    icons = [u for u in clean if re.search(r"icon", u, re.I)]
+    res["shots"] = [u for u in clean if re.search(r"screen|shot", u, re.I)]
+    if icons:
+        res["icon"] = icons[0]
+    elif ogimg and re.search(IMG_RE, urllib.parse.urljoin(url, ogimg), re.I) and not re.search(r"logo", ogimg, re.I):
+        res["icon"] = urllib.parse.urljoin(url, ogimg)
+    return res
+
+def get_icon(url, slug):
+    ext = os.path.splitext(urllib.parse.urlparse(url).path)[1].lower()
+    if ext not in IMG_EXT:
+        ext = ".jpg"
+    rel = "img/%s%s" % (slug, ext)
+    return rel if (os.path.isfile(rel) or save(rel, url)) else ""
+
+def get_shots(urls, slug):
+    out = []
+    for i, u in enumerate(urls[:5], 1):
+        ext = os.path.splitext(urllib.parse.urlparse(u).path)[1].lower()
+        if ext not in IMG_EXT:
+            ext = ".png"
+        rel = "imgg/%s_screen_%d%s" % (slug, i, ext)
+        if os.path.isfile(rel) or save(rel, u):
+            out.append("%s/%s" % (RAW, rel))
+    return out
+
+SUFFIX = os.environ.get("NAME_SUFFIX", " - ashtemobile")
+NEW_NAME = os.environ.get("NEW_NAME", "keep").strip()
+
+def resolve_name(bundle, plist_name, page_link=""):
+    if NEW_NAME and NEW_NAME.lower() not in ("keep", "my app"):
+        return NEW_NAME, True
+    store = None
+    if page_link:
+        store = scrape_page(page_link)["store"]
+    if not store:
+        store = appstore(bundle, plist_name)
+    base = (store or {}).get("trackName") or plist_name or ""
+    base = re.split(r"\s+[-–—]\s+", base)[0].strip() or (plist_name or "App")
+    if not base.lower().endswith(SUFFIX.strip().lower()):
+        base += SUFFIX
+    return base, bool(store)
+
+if len(sys.argv) >= 3 and sys.argv[1] == "--name":
+    sys.stdout = sys.stderr
+    try:
+        with open(sys.argv[2], "rb") as f:
+            pl = plistlib.load(f)
+        nm, _ = resolve_name(pl.get("CFBundleIdentifier", ""),
+                             pl.get("CFBundleDisplayName") or pl.get("CFBundleName") or "", PAGE_LINK)
+        sys.__stdout__.write(nm + "\n")
+    except Exception as e:
+        print("name lookup failed: %s" % e)
+    sys.exit(0)
+
+os.makedirs("img", exist_ok=True)
+os.makedirs("imgg", exist_ok=True)
+
+data = {}
+if os.path.isfile(OUT_JSON):
+    try:
+        with open(OUT_JSON, encoding="utf-8") as f:
+            data = json.load(f)
+    except Exception:
+        data = {}
+for k, v in DEFAULTS.items():
+    data.setdefault(k, v)
+
+apps = data.get("apps") or []
+by_bundle = {a.get("bundleIdentifier"): a for a in apps if a.get("bundleIdentifier")}
+
+sizes = {}
+try:
+    with open(os.path.join(WORK, "assets.json"), encoding="utf-8") as f:
+        for a in json.load(f).get("assets", []):
+            sizes[a["name"]] = a.get("size")
+except Exception:
+    pass
+
+records = []
+map_path = os.path.join(WORK, "map.tsv")
+if os.path.isfile(map_path):
+    with open(map_path, encoding="utf-8") as f:
+        for line in f:
+            parts = line.rstrip("\n").split("\t")
+            if len(parts) >= 3:
+                records.append((parts[0], parts[1], parts[2]))
+
+for fname, out, plist_copy in records:
+    try:
+        print("== JSON: %s" % out)
+        info = read_info_file(plist_copy)
+        bundle = info.get("CFBundleIdentifier")
+        if not bundle:
+            print("  no bundle id, skipped")
+            continue
+
+        size = sizes.get(out)
+        if not size:
+            print("  not found in release %s, skipped" % TAG)
+            continue
+
+        plist_name = info.get("CFBundleDisplayName") or info.get("CFBundleName") or out[:-4]
+        version = str(info.get("CFBundleShortVersionString") or info.get("CFBundleVersion") or "1.0")
+        build = info.get("CFBundleVersion")
+        min_os = str(info.get("MinimumOSVersion") or "15.0")
+        slug = re.sub(r"[^a-z0-9]", "", out[:-4].lower()) or hashlib.md5(bundle.encode()).hexdigest()[:8]
+        dl = "%s/%s" % (REL, urllib.parse.quote(out))
+
+        old = by_bundle.get(bundle) or {}
+
+        icon_rel = old.get("icon") or ""
+        if icon_rel and not os.path.isfile(icon_rel):
+            icon_rel = ""
+        shots = list(old.get("screenshotURLs") or [])
+        desc = old.get("localizedDescription") or ""
+        store = None
+
+        if PAGE_LINK and len(records) == 1:
+            page = scrape_page(PAGE_LINK)
+            store = page["store"]
+            if not icon_rel and page["icon"]:
+                icon_rel = get_icon(page["icon"], slug)
+            if not shots and page["shots"]:
+                shots = get_shots(page["shots"], slug)
+
+        if not (icon_rel and shots and desc):
+            if not store:
+                store = appstore(bundle, plist_name)
+        if not icon_rel and store and store.get("artworkUrl512"):
+            icon_rel = get_icon(store["artworkUrl512"], slug)
+        if not shots and store:
+            shots = get_shots(store.get("screenshotUrls") or store.get("ipadScreenshotUrls") or [], slug)
+
+        genres = [g for g in ((store or {}).get("genres") or []) if g]
+        if not desc and genres:
+            desc = "Genre: " + ", ".join(genres)
+
+        is_game = bool(store) and ("Games" in genres or store.get("primaryGenreName") == "Games")
+        typ = old.get("type") or ("games" if is_game else "apps")
+
+        date = NOW
+        for v in old.get("versions") or []:
+            if v.get("version") == version and v.get("date"):
+                date = v["date"]
+
+        icon_url = ("%s/%s" % (RAW, icon_rel)) if icon_rel else data["iconURL"]
+        app_id = old.get("id") or (store or {}).get("trackId") or int(hashlib.md5(bundle.encode()).hexdigest()[:8], 16)
+
+        display, found = resolve_name(bundle, plist_name, PAGE_LINK if len(records) == 1 else "")
+        if not found and (old.get("name") or "").endswith(SUFFIX.strip()):
+            display = old["name"]
+
+        entry = {
+            "id": app_id,
+            "name": display,
+            "version": version,
+            "size": size,
+            "icon": icon_rel,
+            "badge": old.get("badge", ""),
+            "type": typ,
+            "install_url": dl,
+            "download_url": dl,
+            "bundleIdentifier": bundle,
+            "marketplaceID": old.get("marketplaceID", ""),
+            "developerName": old.get("developerName") or "AshteMobile",
+            "subtitle": old.get("subtitle") or "Awesome App",
+            "localizedDescription": desc,
+            "iconURL": icon_url,
+            "tintColor": old.get("tintColor") or "#04ecfc",
+            "category": old.get("category") or typ,
+            "screenshotURLs": shots,
+            "screenshots": shots,
+            "versions": [{
+                "version": version,
+                "date": date,
+                "localizedDescription": None,
+                "downloadURL": dl,
+                "size": size,
+                "buildVersion": build,
+                "minOSVersion": min_os,
+                "screenshots": shots,
+            }],
+        }
+        by_bundle[bundle] = entry
+    except Exception as e:
+        import traceback
+        traceback.print_exc()
+        print("  !! skipped %s because of an error: %s" % (out, e))
+
+data["apps"] = sorted(by_bundle.values(), key=lambda a: (a.get("name") or "").lower())
+with open(OUT_JSON, "w", encoding="utf-8") as f:
+    json.dump(data, f, indent=4, ensure_ascii=False)
+    f.write("\n")
+print("== %s written: %d app(s)" % (OUT_JSON, len(data["apps"])))
+PYSRC
+
+mkdir -p "$WORK/plists"
+MAP="$WORK/map.tsv"
+: > "$MAP"
 
 process_single_ipa() {
   local ipa="$1"
   local fname="$(basename "$ipa")"
-  local T="$WORK/tmp"
-  rm -rf "$T" && mkdir -p "$T"
-  unzip -q "$ipa" -d "$T"
+  local idx="$2"
 
-  local APP="$(ls -d "$T"/Payload/*.app 2>/dev/null | head -n1)"
+  echo "=========================================="
+  echo "== Processing: $fname"
+  local T="$WORK/tmp"
+  rm -rf "$T"
+  mkdir -p "$T"
+
+  if ! unzip -q "$ipa" -d "$T"; then
+    echo "  !! Failed to unzip $fname, skipping..."
+    rm -f "$ipa"
+    return 0
+  fi
+
+  local APP="$(ls -d "$T"/Payload/*.app 2>/dev/null | head -n1 || true)"
+  if [[ -z "$APP" || ! -f "$APP/Info.plist" ]]; then
+    echo "  !! Invalid IPA structure in $fname, skipping..."
+    rm -rf "$T" "$ipa"
+    return 0
+  fi
+
+  local CLEAN="$(python3 - "$APP/Info.plist" "$fname" "$NEW_NAME" <<'PY'
+import plistlib, sys, re
+path, fname, new_name = sys.argv[1:4]
+n = ''
+try:
+    with open(path, 'rb') as f:
+        d = plistlib.load(f)
+    n = d.get('CFBundleDisplayName') or d.get('CFBundleName') or ''
+except Exception:
+    pass
+if not n or new_name not in ('', 'keep', 'My App'):
+    n = re.sub(r'\.ipa$', '', fname, flags=re.I)
+    n = re.sub(r'^[0-9a-f]{32}_', '', n)
+    n = re.sub(r'^ashte_', '', n)
+    n = re.sub(r'\.signed$', '', n)
+    n = re.sub(r'_\d+_com.*$', '', n)
+n = re.sub(r'[^A-Za-z0-9._-]+', '_', n).strip('._') or 'app'
+print(n + '.ipa')
+PY
+)"
+  echo "== Output name: $CLEAN"
+
+  if [[ "$SKIP_EXISTING" == "true" ]] && grep -Fxq "$CLEAN" "$EXISTING"; then
+    echo "== Skipping (already in $TO_TAG): $CLEAN"
+    cp "$APP/Info.plist" "$WORK/plists/${idx}.plist"
+    printf '%s\t%s\t%s\n' "$fname" "$CLEAN" "$WORK/plists/${idx}.plist" >> "$MAP"
+    rm -rf "$T" "$ipa"
+    return 0
+  fi
+
+  local APPDISP="$(WORK="$WORK" REPO="$REPO" TO_TAG="$TO_TAG" NEW_NAME="$NEW_NAME" PAGE_LINK="${IPA_LINK:+$PAGE_LINK}" \
+    python3 "$WORK/make_source.py" --name "$APP/Info.plist" 2>/dev/null || true)"
+  if [[ -n "$APPDISP" ]]; then
+    echo "== App name: $APPDISP"
+    python3 - "$APP/Info.plist" "$APPDISP" <<'PY'
+import plistlib, sys
+path, name = sys.argv[1:3]
+with open(path, 'rb') as f:
+    raw = f.read()
+is_bin = raw.startswith(b'bplist')
+d = plistlib.loads(raw)
+d['CFBundleDisplayName'] = name
+d['CFBundleName'] = name
+with open(path, 'wb') as f:
+    plistlib.dump(d, f, fmt=plistlib.FMT_BINARY if is_bin else plistlib.FMT_XML)
+PY
+  fi
+
+  cp "$APP/Info.plist" "$WORK/plists/${idx}.plist"
+
+  python3 - "$APP" "$MENU_ICON" "$MENU_TITLE" <<'PY'
+import sys, os, re, io, base64, struct, zlib
+from PIL import Image
+
+app, icon_path, title = sys.argv[1:4]
+B64 = re.compile(rb'iVBORw0KGgo[A-Za-z0-9+/]{80,}={0,2}')
+MACHO = (b'\xcf\xfa\xed\xfe', b'\xca\xfe\xba\xbe', b'\xbe\xba\xfe\xca')
+
+def chunk(t, d):
+    return struct.pack('>I', len(d)) + t + d + struct.pack('>I', zlib.crc32(t + d) & 0xffffffff)
+
+def png_size(blob):
+    i = blob.find(b'IHDR')
+    if i < 0 or len(blob) < i + 12:
+        return None
+    w, h = struct.unpack('>II', blob[i+4:i+12])
+    return (w, h) if (16 <= w <= 700 and 16 <= h <= 700) else None
+
+def looks_like_mascot(blob):
+    try:
+        im = Image.open(io.BytesIO(blob)).convert('RGBA')
+    except Exception:
+        return False
+    colors = im.convert('RGB').getcolors(maxcolors=1 << 24) or []
+    return len(colors) >= 12
+
+def make_png(target, w, h):
+    src = Image.open(icon_path).convert('RGBA')
+    s = 1.0
+    while True:
+        nw, nh = max(16, int(w * s)), max(16, int(h * s))
+        small = src.resize((nw, nh), Image.LANCZOS)
+        for im in (small, small.quantize(colors=128, method=Image.FASTOCTREE)):
+            buf = io.BytesIO()
+            im.save(buf, 'PNG', optimize=True)
+            b = buf.getvalue()
+            if len(b) == target:
+                return b
+            if len(b) + 20 <= target:
+                pad = target - len(b) - 20
+                return b[:-12] + chunk(b'tEXt', b'Comment\x00' + b'x' * pad) + b[-12:]
+        if nw <= 16:
+            return None
+        s *= 0.85
+
+rep20 = title.encode('utf-8')[:20].ljust(20, b' ')
+
+def same_len(old_str, new_title, enc):
+    o = old_str.encode(enc)
+    unit = 2 if enc == 'utf-16-le' else 1
+    t = new_title.encode(enc)[:len(o)]
+    t = t + (' '.encode(enc)) * ((len(o) - len(t)) // unit)
+    return o, t
+
+NAME_VARIANTS = ("Check0ver Team", "CHECK0VER TEAM", "Check0ver team", "Checkover Team")
+
+for root, _, names in os.walk(app):
+    for n in names:
+        p = os.path.join(root, n)
+        if os.path.islink(p) or not os.path.isfile(p):
+            continue
+        low = n.lower()
+        if not (n.endswith(".dylib") or 'igamegod' in low or 'check0ver' in low or 'checkover' in low):
+            continue
+        with open(p, 'rb') as f:
+            data = f.read()
+        if data[:4] not in MACHO:
+            continue
+        new = bytearray(data)
+        patched = 0
+        for pat in (b"Made for iOSGods.com", b"made for iosgods.com"):
+            if pat in new:
+                new = bytearray(bytes(new).replace(pat, rep20))
+                patched += 1
+        for variant in NAME_VARIANTS:
+            for enc in ('utf-8', 'utf-16-le'):
+                o, r = same_len(variant, title, enc)
+                if o in new:
+                    new = bytearray(bytes(new).replace(o, r))
+                    patched += 1
+        for m in set(B64.findall(data)):
+            try:
+                orig = base64.b64decode(m)
+            except Exception:
+                continue
+            wh = png_size(orig)
+            if wh and looks_like_mascot(orig):
+                png = make_png(len(orig), wh[0], wh[1])
+                if png:
+                    nb = base64.b64encode(png)
+                    if len(nb) == len(m):
+                        new = bytearray(bytes(new).replace(m, nb))
+                        patched += 1
+        pos = 0
+        while True:
+            s_idx = new.find(b'\x89PNG\r\n\x1a\n', pos)
+            if s_idx < 0:
+                break
+            e_idx = new.find(b'IEND\xaeB`\x82', s_idx)
+            if e_idx < 0:
+                break
+            e_idx += 8
+            raw_png = bytes(new[s_idx:e_idx])
+            wh = png_size(raw_png)
+            if wh and looks_like_mascot(raw_png):
+                rep_png = make_png(len(raw_png), wh[0], wh[1])
+                if rep_png and len(rep_png) == len(raw_png):
+                    new[s_idx:e_idx] = rep_png
+                    patched += 1
+            pos = e_idx
+        if bytes(new) != data:
+            with open(p, 'wb') as f:
+                f.write(bytes(new))
+            print(f"  Binary-patched {patched} item(s) in {os.path.relpath(p, app)}")
+PY
+
   mkdir -p "$APP/Frameworks"
   cp "$WORK/libashte.dylib" "$APP/Frameworks/libashte.dylib"
+  resize "$MENU_ICON" 120 120 "$APP/ashte_menu_icon.png"
 
-  EXEC_NAME=$(defaults read "$(pwd)/$APP/Info.plist" CFBundleExecutable)
-  insert_dylib --inplace --all-yes "@executable_path/Frameworks/libashte.dylib" "$APP/$EXEC_NAME"
-  rm -rf "$APP/_CodeSignature"
+  python3 - "$APP" <<'PY'
+import os, sys, plistlib, lief
 
-  (cd "$T" && zip -qry "$WORK/out/$fname" Payload)
-  gh release upload "$TO_TAG" "$WORK/out/$fname" -R "$REPO" --clobber
-  rm -rf "$T" "$ipa" "$WORK/out/$fname"
+app = sys.argv[1]
+with open(os.path.join(app, "Info.plist"), "rb") as f:
+    main_exe = plistlib.load(f).get("CFBundleExecutable", "")
+
+targets = []
+for root, _, names in os.walk(app):
+    for n in names:
+        if n in ("libashte.dylib", "CydiaSubstrate.dylib", "libsubstitute.dylib"):
+            continue
+        if n.endswith(".dylib") or n == "iGameGod":
+            targets.append(os.path.join(root, n))
+
+main_path = os.path.join(app, main_exe)
+if os.path.isfile(main_path) and main_path not in targets:
+    targets.append(main_path)
+
+for t in targets:
+    rel = os.path.relpath(t, app)
+    try:
+        fat = lief.MachO.parse(t)
+        if fat:
+            for b in fat:
+                if any(getattr(l, "name", "") == "@executable_path/Frameworks/libashte.dylib" for l in b.libraries):
+                    continue
+                b.add_library("@executable_path/Frameworks/libashte.dylib")
+            fat.write(t)
+            print(f"  Injected @executable_path/Frameworks/libashte.dylib -> {rel}")
+    except Exception as e:
+        print(f"  Skipped {rel}: {e}")
+PY
+
+  (cd "$T" && zip -qry "$WORK/out/$CLEAN" Payload)
+  echo "== Uploading $CLEAN to $TO_TAG..."
+  if gh release upload "$TO_TAG" "$WORK/out/$CLEAN" -R "$REPO" --clobber; then
+    printf '%s\t%s\t%s\n' "$fname" "$CLEAN" "$WORK/plists/${idx}.plist" >> "$MAP"
+    echo "== Uploaded & cleaned up: $CLEAN"
+  else
+    echo "  !! Upload failed for $CLEAN"
+  fi
+
+  rm -rf "$T" "$ipa" "$WORK/out/$CLEAN"
 }
 
-if [[ -n "$IPA_LINK" ]]; then
-  curl -L --fail -o "$WORK/in/game.ipa" "$IPA_LINK"
-  process_single_ipa "$WORK/in/game.ipa"
+download_direct() {
+  local url="$1"
+  local hdr="$WORK/dl_headers.txt" tmp="$WORK/dl_file.bin"
+  rm -f "$hdr" "$tmp"
+  url="$(python3 - "$url" <<'PYN'
+import sys, re
+u = sys.argv[1].strip()
+if 'dropbox.com' in u:
+    if re.search(r'([?&])dl=0', u):
+        u = re.sub(r'([?&])dl=0', r'\1dl=1', u)
+    elif 'dl=1' not in u:
+        u += ('&' if '?' in u else '?') + 'dl=1'
+m = re.search(r'drive\.google\.com/file/d/([A-Za-z0-9_-]+)', u) or re.search(r'drive\.google\.com/.*[?&]id=([A-Za-z0-9_-]+)', u)
+if m:
+    u = 'https://drive.usercontent.google.com/download?id=%s&export=download&confirm=t' % m.group(1)
+print(u)
+PYN
+)"
+  echo "== Downloading: $url"
+  curl -L --fail --retry 3 --connect-timeout 30 -A "Mozilla/5.0" -D "$hdr" -o "$tmp" "$url"
+  local name
+  name="$(python3 - "$hdr" "$url" <<'PYN'
+import sys, re, urllib.parse as up
+hdr, url = sys.argv[1], sys.argv[2]
+name = ''
+try:
+    txt = open(hdr, encoding='latin-1').read()
+    ms = re.findall(r"(?im)^content-disposition:.*$", txt)
+    if ms:
+        m = re.search(r"filename\*=(?:UTF-8'')?([^;\r\n]+)", ms[-1], re.I) or re.search(r'filename="?([^";\r\n]+)"?', ms[-1], re.I)
+        if m:
+            name = up.unquote(m.group(1).strip().strip('"'))
+except Exception:
+    pass
+if not name:
+    path = up.unquote(up.urlparse(url).path)
+    name = path.rstrip('/').split('/')[-1]
+name = re.sub(r'[^A-Za-z0-9._-]+', '_', name).strip('._') or 'app'
+if not name.lower().endswith('.ipa'):
+    name += '.ipa'
+print(name)
+PYN
+)"
+  if ! python3 - "$tmp" <<'PYN'
+import sys, zipfile
+try:
+    z = zipfile.ZipFile(sys.argv[1])
+    ok = any(n.startswith('Payload/') and n.endswith('.app/Info.plist') for n in z.namelist())
+except Exception:
+    ok = False
+sys.exit(0 if ok else 1)
+PYN
+  then
+    echo "ERROR: the link did not give a real IPA file."
+    exit 1
+  fi
+  mv "$tmp" "$WORK/in/$name"
+  process_single_ipa "$WORK/in/$name" "1"
+}
+
+if [[ -n "$DIRECT_URL" ]]; then
+  download_direct "$DIRECT_URL"
+elif [[ -n "$LINK_FILE" ]]; then
+  if gh release download "$FROM_TAG" -R "${SRC_REPO:-$REPO}" -p "$LINK_FILE" -D "$WORK/in"; then
+    process_single_ipa "$WORK/in/$LINK_FILE" "1"
+  else
+    download_direct "$IPA_LINK"
+  fi
 else
-  mapfile -t ASSETS < <(gh release view "$FROM_TAG" -R "$REPO" --json assets -q '.assets[].name' | grep -i '\.ipa$' || true)
+  echo "== Fetching asset list from $FROM_TAG..."
+  mapfile -t ASSETS < <(gh release view "$FROM_TAG" -R "${SRC_REPO:-$REPO}" --json assets -q '.assets[].name' | grep -i '\.ipa$' || true)
+  IDX=0
   for asset in "${ASSETS[@]}"; do
-    gh release download "$FROM_TAG" -R "$REPO" -p "$asset" -D "$WORK/in"
-    process_single_ipa "$WORK/in/$asset"
+    IDX=$((IDX + 1))
+    if [[ "$GAME" != "all" && "$asset" != *"$GAME"* ]]; then
+      continue
+    fi
+    if [[ "$SKIP_EXISTING" == "true" ]] && grep -Fxq "$asset" "$EXISTING"; then
+      echo "== Skipping download (already in $TO_TAG): $asset"
+      continue
+    fi
+    echo "== Downloading [$IDX/${#ASSETS[@]}]: $asset"
+    if gh release download "$FROM_TAG" -R "${SRC_REPO:-$REPO}" -p "$asset" -D "$WORK/in"; then
+      process_single_ipa "$WORK/in/$asset" "$IDX"
+    else
+      echo "  !! Failed to download $asset, skipping..."
+    fi
   done
 fi
+
+gh release view "$TO_TAG" -R "$REPO" --json assets > "$WORK/assets.json" 2>/dev/null \
+  || echo '{"assets":[]}' > "$WORK/assets.json"
+
+echo "== Building ashte.json"
+WORK="$WORK" REPO="$REPO" TO_TAG="$TO_TAG" BRANCH="${BRANCH:-main}" PAGE_LINK="${IPA_LINK:+$PAGE_LINK}" NEW_NAME="$NEW_NAME" SOURCE_FILE="${SOURCE_FILE:-ashte.json}" \
+  python3 "$WORK/make_source.py" || echo "WARNING: ashte.json step failed"
 
 rm -rf "$WORK"
 echo "Done."
