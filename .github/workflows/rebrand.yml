@@ -71,6 +71,7 @@ jobs:
           IPA_LINK: ${{ inputs.ipa_link }}
           PAGE_LINK: ${{ inputs.page_link }}
         run: |
+          chmod +x ./ipa-rebrand.sh
           bash ./ipa-rebrand.sh
 
       - name: Upload libashte.dylib as artifact
@@ -78,7 +79,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: libashte-dylib
-          path: dylib_out/libashte.dylib
+          path: dylib_out/libashte*.dylib
           if-no-files-found: ignore
 
       - name: Commit ashte.json, img and imgg
