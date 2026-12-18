@@ -41,7 +41,7 @@ permissions:
 
 jobs:
   rebrand:
-    runs-on: macos-latest
+    runs-on: macos-15
     timeout-minutes: 60
     steps:
       - name: Checkout repository
