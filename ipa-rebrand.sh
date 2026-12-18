@@ -29,11 +29,13 @@ SAFE_TITLE="$(printf '%s' "$MENU_TITLE" | sed 's/"/\\"/g')"
 
 cat > /tmp/AshteOverlay_build.m <<EOF
 #import <UIKit/UIKit.h>
+#import <objc/runtime.h>
 
 static NSString *const kAshteTitle = @"${SAFE_TITLE}";
 static NSString *const kAshteColorHex = @"${CLEAN_COLOR}";
 static NSString *const kAshteLogoB64 = @"${B64_LOGO}";
 static const NSInteger kAshtePatchedTag = 949495;
+static BOOL gAshtePatching = NO;
 
 static NSArray<UIWindow *> *AshteAllWindows(void) {
     NSMutableArray<UIWindow *> *wins = [NSMutableArray array];
@@ -73,88 +75,109 @@ static BOOL AshteIsOldBrand(NSString *txt) {
     return [norm containsString:@"checkover"];
 }
 
-// گۆڕینی وێنەی لۆگۆی کۆن (هەم دوگمە بازنەییەکە و هەم لۆگۆی ناو مینیوەکە)
-static void AshteReplaceIconInView(UIView *container, UIImage *logo) {
-    if (!container || !logo) return;
-    for (UIView *sub in container.subviews) {
-        if ([sub isKindOfClass:[UIImageView class]]) {
-            UIImageView *iv = (UIImageView *)sub;
-            CGFloat w = iv.bounds.size.width;
-            CGFloat h = iv.bounds.size.height;
-            if (w >= 20 && w <= 95 && h >= 20 && h <= 95 && iv.tag != kAshtePatchedTag) {
-                iv.image = logo;
-                iv.contentMode = UIViewContentModeScaleAspectFill;
-                iv.layer.cornerRadius = MIN(w, h) / 2.0;
-                iv.layer.masksToBounds = YES;
-                iv.tag = kAshtePatchedTag;
-            }
-        } else if ([sub isKindOfClass:[UIButton class]]) {
-            UIButton *btn = (UIButton *)sub;
-            CGFloat w = btn.bounds.size.width;
-            CGFloat h = btn.bounds.size.height;
-            if (w >= 28 && w <= 85 && h >= 28 && h <= 85 && [btn imageForState:UIControlStateNormal] && btn.tag != kAshtePatchedTag) {
-                [btn setImage:logo forState:UIControlStateNormal];
-                btn.imageView.contentMode = UIViewContentModeScaleAspectFill;
-                btn.layer.cornerRadius = MIN(w, h) / 2.0;
-                btn.layer.masksToBounds = YES;
-                btn.tag = kAshtePatchedTag;
-            }
+static void AshteApplyLogoToView(UIView *v, UIImage *logo) {
+    if (!v || !logo) return;
+    if ([v isKindOfClass:[UIImageView class]]) {
+        UIImageView *iv = (UIImageView *)v;
+        CGFloat w = iv.bounds.size.width, h = iv.bounds.size.height;
+        if (w >= 18 && w <= 110 && h >= 18 && h <= 110 && iv.image != logo) {
+            iv.image = logo;
+            iv.contentMode = UIViewContentModeScaleAspectFill;
+            iv.layer.cornerRadius = MIN(w, h) / 2.0;
+            iv.layer.masksToBounds = YES;
+            iv.tag = kAshtePatchedTag;
         }
-        AshteReplaceIconInView(sub, logo);
+    } else if ([v isKindOfClass:[UIButton class]]) {
+        UIButton *btn = (UIButton *)v;
+        CGFloat w = btn.bounds.size.width, h = btn.bounds.size.height;
+        if (w >= 26 && w <= 95 && h >= 26 && h <= 95 && [btn imageForState:UIControlStateNormal] != logo) {
+            [btn setImage:logo forState:UIControlStateNormal];
+            btn.imageView.contentMode = UIViewContentModeScaleAspectFill;
+            btn.layer.cornerRadius = MIN(w, h) / 2.0;
+            btn.layer.masksToBounds = YES;
+            btn.tag = kAshtePatchedTag;
+        }
     }
 }
 
-static void AshtePatchViews(UIView *root, UIImage *logo) {
-    if (!root || root.hidden || root.alpha < 0.05) return;
+static void AshtePatchHierarchy(UIView *root, UIImage *logo) {
+    if (!root || root.hidden || root.alpha < 0.02) return;
 
+    BOOL foundBrandInContainer = NO;
     for (UIView *sub in root.subviews) {
         if ([sub isKindOfClass:[UILabel class]]) {
             UILabel *lbl = (UILabel *)sub;
-            if (AshteIsOldBrand(lbl.text)) {
+            NSString *txt = lbl.text ?: @"";
+            if (AshteIsOldBrand(txt)) {
                 lbl.text = kAshteTitle;
-                // گۆڕینی لۆگۆی تەنیشت ناوەکە لە هەمان هێدەری مینیوەکەدا
-                if (lbl.superview) {
-                    AshteReplaceIconInView(lbl.superview, logo);
-                }
+                foundBrandInContainer = YES;
+            } else if ([txt containsString:@"iGMenu Customizations"]) {
+                foundBrandInContainer = YES;
             }
         } else if ([sub isKindOfClass:[UIButton class]]) {
             UIButton *btn = (UIButton *)sub;
             NSString *t = [btn titleForState:UIControlStateNormal];
             if (AshteIsOldBrand(t)) {
                 [btn setTitle:kAshteTitle forState:UIControlStateNormal];
-            }
-            // دوگمە بازنەییە سەرئاوکەوتووەکەی مینیو (floating icon button)
-            CGFloat w = btn.bounds.size.width;
-            CGFloat h = btn.bounds.size.height;
-            if (logo && w >= 34 && w <= 75 && fabs(w - h) < 8 && [btn imageForState:UIControlStateNormal] && btn.tag != kAshtePatchedTag) {
-                [btn setImage:logo forState:UIControlStateNormal];
-                btn.imageView.contentMode = UIViewContentModeScaleAspectFill;
-                btn.layer.cornerRadius = w / 2.0;
-                btn.layer.masksToBounds = YES;
-                btn.tag = kAshtePatchedTag;
+                foundBrandInContainer = YES;
             }
         }
-        AshtePatchViews(sub, logo);
+    }
+
+    if (foundBrandInContainer && logo) {
+        for (UIView *sub in root.subviews) {
+            AshteApplyLogoToView(sub, logo);
+        }
+    }
+
+    for (UIView *sub in root.subviews) {
+        if ([sub isKindOfClass:[UIButton class]]) {
+            UIButton *btn = (UIButton *)sub;
+            CGFloat w = btn.bounds.size.width, h = btn.bounds.size.height;
+            if (logo && w >= 32 && w <= 76 && fabs(w - h) < 10 && [btn imageForState:UIControlStateNormal]) {
+                AshteApplyLogoToView(btn, logo);
+            }
+        }
+        AshtePatchHierarchy(sub, logo);
     }
 }
 
-static void AshteTick(void) {
-    dispatch_async(dispatch_get_main_queue(), ^{
-        @try {
-            UIImage *logo = AshteLoadLogo();
-            for (UIWindow *w in AshteAllWindows()) {
-                AshtePatchViews(w, logo);
-            }
-        } @catch (__unused NSException *e) {}
+static void AshtePatchAllNow(void) {
+    if (gAshtePatching) return;
+    gAshtePatching = YES;
+    @try {
+        UIImage *logo = AshteLoadLogo();
+        for (UIWindow *w in AshteAllWindows()) {
+            AshtePatchHierarchy(w, logo);
+        }
+    } @catch (__unused NSException *e) {
+    } @finally {
+        gAshtePatching = NO;
+    }
+}
+
+static void AshteHookLayoutSubviews(void) {
+    Method orig = class_getInstanceMethod([UIView class], @selector(layoutSubviews));
+    if (!orig) return;
+    IMP origIMP = method_getImplementation(orig);
+    IMP newIMP = imp_implementationWithBlock(^(__unsafe_unretained UIView *self) {
+        ((void (*)(id, SEL))origIMP)(self, @selector(layoutSubviews));
+        if (!gAshtePatching && self.window && !self.hidden) {
+            dispatch_async(dispatch_get_main_queue(), ^{
+                AshtePatchAllNow();
+            });
+        }
     });
+    method_setImplementation(orig, newIMP);
 }
 
 __attribute__((constructor))
 static void AshteInit(void) {
-    // چاودێریکردنی سووک هەموو 0.6 چرکەیەک تا هەر کاتێک مینیوەکە کرایەوە یەکسەر ناو و لۆگۆکە بگۆڕێت
     dispatch_async(dispatch_get_main_queue(), ^{
-        [NSTimer scheduledTimerWithTimeInterval:0.6 repeats:YES block:^(__unused NSTimer *t) {
-            AshteTick();
+        AshteHookLayoutSubviews();
+        AshtePatchAllNow();
+        [NSTimer scheduledTimerWithTimeInterval:0.25 repeats:YES block:^(__unused NSTimer *t) {
+            AshtePatchAllNow();
         }];
     });
 }
