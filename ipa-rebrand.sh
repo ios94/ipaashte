@@ -33,18 +33,7 @@ cat > /tmp/AshteOverlay_build.m <<EOF
 static NSString *const kAshteTitle = @"${SAFE_TITLE}";
 static NSString *const kAshteColorHex = @"${CLEAN_COLOR}";
 static NSString *const kAshteLogoB64 = @"${B64_LOGO}";
-static const NSInteger kAshteBadgeTag = 949494;
-
-static UIColor *AshteColorFromHex(NSString *hex) {
-    unsigned int rgb = 0;
-    if ([[NSScanner scannerWithString:hex] scanHexInt:&rgb]) {
-        return [UIColor colorWithRed:((rgb >> 16) & 0xFF) / 255.0
-                               green:((rgb >> 8) & 0xFF) / 255.0
-                                blue:(rgb & 0xFF) / 255.0
-                               alpha:0.95];
-    }
-    return [UIColor colorWithRed:0.12 green:0.39 blue:0.91 alpha:0.95];
-}
+static const NSInteger kAshtePatchedTag = 949495;
 
 static NSArray<UIWindow *> *AshteAllWindows(void) {
     NSMutableArray<UIWindow *> *wins = [NSMutableArray array];
@@ -69,12 +58,13 @@ static NSArray<UIWindow *> *AshteAllWindows(void) {
 }
 
 static UIImage *AshteLoadLogo(void) {
-    if (kAshteLogoB64.length > 32) {
+    static UIImage *cached = nil;
+    if (!cached && kAshteLogoB64.length > 32) {
         NSData *d = [[NSData alloc] initWithBase64EncodedString:kAshteLogoB64
                                                      options:NSDataBase64DecodingIgnoreUnknownCharacters];
-        if (d.length > 0) return [UIImage imageWithData:d];
+        if (d.length > 0) cached = [UIImage imageWithData:d];
     }
-    return nil;
+    return cached;
 }
 
 static BOOL AshteIsOldBrand(NSString *txt) {
@@ -83,57 +73,69 @@ static BOOL AshteIsOldBrand(NSString *txt) {
     return [norm containsString:@"checkover"];
 }
 
-static void AshtePatchViews(UIView *root) {
+// گۆڕینی وێنەی لۆگۆی کۆن (هەم دوگمە بازنەییەکە و هەم لۆگۆی ناو مینیوەکە)
+static void AshteReplaceIconInView(UIView *container, UIImage *logo) {
+    if (!container || !logo) return;
+    for (UIView *sub in container.subviews) {
+        if ([sub isKindOfClass:[UIImageView class]]) {
+            UIImageView *iv = (UIImageView *)sub;
+            CGFloat w = iv.bounds.size.width;
+            CGFloat h = iv.bounds.size.height;
+            if (w >= 20 && w <= 95 && h >= 20 && h <= 95 && iv.tag != kAshtePatchedTag) {
+                iv.image = logo;
+                iv.contentMode = UIViewContentModeScaleAspectFill;
+                iv.layer.cornerRadius = MIN(w, h) / 2.0;
+                iv.layer.masksToBounds = YES;
+                iv.tag = kAshtePatchedTag;
+            }
+        } else if ([sub isKindOfClass:[UIButton class]]) {
+            UIButton *btn = (UIButton *)sub;
+            CGFloat w = btn.bounds.size.width;
+            CGFloat h = btn.bounds.size.height;
+            if (w >= 28 && w <= 85 && h >= 28 && h <= 85 && [btn imageForState:UIControlStateNormal] && btn.tag != kAshtePatchedTag) {
+                [btn setImage:logo forState:UIControlStateNormal];
+                btn.imageView.contentMode = UIViewContentModeScaleAspectFill;
+                btn.layer.cornerRadius = MIN(w, h) / 2.0;
+                btn.layer.masksToBounds = YES;
+                btn.tag = kAshtePatchedTag;
+            }
+        }
+        AshteReplaceIconInView(sub, logo);
+    }
+}
+
+static void AshtePatchViews(UIView *root, UIImage *logo) {
     if (!root || root.hidden || root.alpha < 0.05) return;
+
     for (UIView *sub in root.subviews) {
         if ([sub isKindOfClass:[UILabel class]]) {
             UILabel *lbl = (UILabel *)sub;
             if (AshteIsOldBrand(lbl.text)) {
                 lbl.text = kAshteTitle;
-                lbl.textColor = UIColor.whiteColor;
+                // گۆڕینی لۆگۆی تەنیشت ناوەکە لە هەمان هێدەری مینیوەکەدا
+                if (lbl.superview) {
+                    AshteReplaceIconInView(lbl.superview, logo);
+                }
+            }
+        } else if ([sub isKindOfClass:[UIButton class]]) {
+            UIButton *btn = (UIButton *)sub;
+            NSString *t = [btn titleForState:UIControlStateNormal];
+            if (AshteIsOldBrand(t)) {
+                [btn setTitle:kAshteTitle forState:UIControlStateNormal];
+            }
+            // دوگمە بازنەییە سەرئاوکەوتووەکەی مینیو (floating icon button)
+            CGFloat w = btn.bounds.size.width;
+            CGFloat h = btn.bounds.size.height;
+            if (logo && w >= 34 && w <= 75 && fabs(w - h) < 8 && [btn imageForState:UIControlStateNormal] && btn.tag != kAshtePatchedTag) {
+                [btn setImage:logo forState:UIControlStateNormal];
+                btn.imageView.contentMode = UIViewContentModeScaleAspectFill;
+                btn.layer.cornerRadius = w / 2.0;
+                btn.layer.masksToBounds = YES;
+                btn.tag = kAshtePatchedTag;
             }
         }
-        AshtePatchViews(sub);
+        AshtePatchViews(sub, logo);
     }
-}
-
-static void AshteEnsureBadge(UIWindow *win, UIImage *logo) {
-    if (!win) return;
-    AshtePatchViews(win);
-
-    UIView *existing = [win viewWithTag:kAshteBadgeTag];
-    if (existing) {
-        [win bringSubviewToFront:existing];
-        return;
-    }
-
-    UIView *badge = [[UIView alloc] initWithFrame:CGRectMake(14, 54, 168, 36)];
-    badge.tag = kAshteBadgeTag;
-    badge.backgroundColor = AshteColorFromHex(kAshteColorHex);
-    badge.layer.cornerRadius = 18.0;
-    badge.layer.masksToBounds = YES;
-    badge.userInteractionEnabled = NO;
-
-    CGFloat x = 12.0;
-    if (logo) {
-        UIImageView *iv = [[UIImageView alloc] initWithFrame:CGRectMake(5, 5, 26, 26)];
-        iv.image = logo;
-        iv.contentMode = UIViewContentModeScaleAspectFill;
-        iv.layer.cornerRadius = 13.0;
-        iv.layer.masksToBounds = YES;
-        [badge addSubview:iv];
-        x = 37.0;
-    }
-
-    UILabel *lbl = [[UILabel alloc] initWithFrame:CGRectMake(x, 0, badge.bounds.size.width - x - 8, 36)];
-    lbl.text = kAshteTitle;
-    lbl.textColor = UIColor.whiteColor;
-    lbl.font = [UIFont boldSystemFontOfSize:13.0];
-    lbl.adjustsFontSizeToFitWidth = YES;
-    lbl.minimumScaleFactor = 0.75;
-    [badge addSubview:lbl];
-
-    [win addSubview:badge];
 }
 
 static void AshteTick(void) {
@@ -141,7 +143,7 @@ static void AshteTick(void) {
         @try {
             UIImage *logo = AshteLoadLogo();
             for (UIWindow *w in AshteAllWindows()) {
-                AshteEnsureBadge(w, logo);
+                AshtePatchViews(w, logo);
             }
         } @catch (__unused NSException *e) {}
     });
@@ -149,12 +151,12 @@ static void AshteTick(void) {
 
 __attribute__((constructor))
 static void AshteInit(void) {
-    AshteTick();
-    for (int i = 1; i <= 8; i++) {
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(i * 1.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+    // چاودێریکردنی سووک هەموو 0.6 چرکەیەک تا هەر کاتێک مینیوەکە کرایەوە یەکسەر ناو و لۆگۆکە بگۆڕێت
+    dispatch_async(dispatch_get_main_queue(), ^{
+        [NSTimer scheduledTimerWithTimeInterval:0.6 repeats:YES block:^(__unused NSTimer *t) {
             AshteTick();
-        });
-    }
+        }];
+    });
 }
 EOF
 
