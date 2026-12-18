@@ -75,67 +75,76 @@ static BOOL AshteIsOldBrand(NSString *txt) {
     return [norm containsString:@"checkover"];
 }
 
-static void AshteApplyLogoToView(UIView *v, UIImage *logo) {
-    if (!v || !logo) return;
-    if ([v isKindOfClass:[UIImageView class]]) {
-        UIImageView *iv = (UIImageView *)v;
-        CGFloat w = iv.bounds.size.width, h = iv.bounds.size.height;
-        if (w >= 18 && w <= 110 && h >= 18 && h <= 110 && iv.image != logo) {
-            iv.image = logo;
-            iv.contentMode = UIViewContentModeScaleAspectFill;
-            iv.layer.cornerRadius = MIN(w, h) / 2.0;
-            iv.layer.masksToBounds = YES;
-            iv.tag = kAshtePatchedTag;
+// لابردنی لۆگۆی زیادەی لای ڕاستی هێدەری مینیو (کە پێشتر پاتچ کراوە)
+static void AshteRemoveRightHeaderLogo(UIView *header, UIImage *logo) {
+    if (!header || !logo) return;
+    CGFloat hw = header.bounds.size.width;
+    if (hw < 120) return;
+
+    for (UIView *sub in [header.subviews copy]) {
+        if (sub.tag == kAshtePatchedTag && CGRectGetMidX(sub.frame) > hw * 0.65) {
+            if ([sub isKindOfClass:[UIButton class]]) {
+                UIButton *btn = (UIButton *)sub;
+                [btn setImage:nil forState:UIControlStateNormal];
+                btn.tag = 0;
+            } else if ([sub isKindOfClass:[UIImageView class]]) {
+                [sub removeFromSuperview];
+            }
         }
-    } else if ([v isKindOfClass:[UIButton class]]) {
-        UIButton *btn = (UIButton *)v;
-        CGFloat w = btn.bounds.size.width, h = btn.bounds.size.height;
-        if (w >= 26 && w <= 95 && h >= 26 && h <= 95 && [btn imageForState:UIControlStateNormal] != logo) {
-            [btn setImage:logo forState:UIControlStateNormal];
-            btn.imageView.contentMode = UIViewContentModeScaleAspectFill;
-            btn.layer.cornerRadius = MIN(w, h) / 2.0;
-            btn.layer.masksToBounds = YES;
-            btn.tag = kAshtePatchedTag;
+    }
+}
+
+// گۆڕینی دوگمە بازنەییە سەرئاوکەوتووەکەی سەر window (بێ دەستکاری ناو مینیو)
+static void AshtePatchFloatingButton(UIView *root, UIImage *logo) {
+    if (!root || !logo) return;
+    for (UIView *sub in root.subviews) {
+        if ([sub isKindOfClass:[UIWindow class]]) continue;
+        if ([sub isKindOfClass:[UIButton class]]) {
+            UIButton *btn = (UIButton *)sub;
+            CGRect f = btn.frame;
+            BOOL isFloating = (f.size.width >= 30 && f.size.width <= 90 &&
+                               f.size.height >= 30 && f.size.height <= 90 &&
+                               fabs(f.size.width - f.size.height) < 12 &&
+                               [btn imageForState:UIControlStateNormal] != nil);
+            if (isFloating && btn.tag != kAshtePatchedTag) {
+                [btn setImage:logo forState:UIControlStateNormal];
+                btn.imageView.contentMode = UIViewContentModeScaleAspectFill;
+                btn.layer.cornerRadius = f.size.width / 2.0;
+                btn.layer.masksToBounds = YES;
+                btn.tag = kAshtePatchedTag;
+            }
+        } else if ([sub isKindOfClass:[UIImageView class]]) {
+            UIImageView *iv = (UIImageView *)sub;
+            CGRect f = iv.frame;
+            if (f.size.width >= 30 && f.size.width <= 90 && f.size.height >= 30 && f.size.height <= 90 && iv.tag != kAshtePatchedTag) {
+                iv.image = logo;
+                iv.contentMode = UIViewContentModeScaleAspectFill;
+                iv.layer.cornerRadius = f.size.width / 2.0;
+                iv.layer.masksToBounds = YES;
+                iv.tag = kAshtePatchedTag;
+            }
         }
+        AshtePatchFloatingButton(sub, logo);
     }
 }
 
 static void AshtePatchHierarchy(UIView *root, UIImage *logo) {
     if (!root || root.hidden || root.alpha < 0.02) return;
 
-    BOOL foundBrandInContainer = NO;
     for (UIView *sub in root.subviews) {
         if ([sub isKindOfClass:[UILabel class]]) {
             UILabel *lbl = (UILabel *)sub;
-            NSString *txt = lbl.text ?: @"";
-            if (AshteIsOldBrand(txt)) {
+            if (AshteIsOldBrand(lbl.text)) {
                 lbl.text = kAshteTitle;
-                foundBrandInContainer = YES;
-            } else if ([txt containsString:@"iGMenu Customizations"]) {
-                foundBrandInContainer = YES;
+                if (lbl.superview) {
+                    AshteRemoveRightHeaderLogo(lbl.superview, logo);
+                }
             }
         } else if ([sub isKindOfClass:[UIButton class]]) {
             UIButton *btn = (UIButton *)sub;
             NSString *t = [btn titleForState:UIControlStateNormal];
             if (AshteIsOldBrand(t)) {
                 [btn setTitle:kAshteTitle forState:UIControlStateNormal];
-                foundBrandInContainer = YES;
-            }
-        }
-    }
-
-    if (foundBrandInContainer && logo) {
-        for (UIView *sub in root.subviews) {
-            AshteApplyLogoToView(sub, logo);
-        }
-    }
-
-    for (UIView *sub in root.subviews) {
-        if ([sub isKindOfClass:[UIButton class]]) {
-            UIButton *btn = (UIButton *)sub;
-            CGFloat w = btn.bounds.size.width, h = btn.bounds.size.height;
-            if (logo && w >= 32 && w <= 76 && fabs(w - h) < 10 && [btn imageForState:UIControlStateNormal]) {
-                AshteApplyLogoToView(btn, logo);
             }
         }
         AshtePatchHierarchy(sub, logo);
@@ -149,6 +158,7 @@ static void AshtePatchAllNow(void) {
         UIImage *logo = AshteLoadLogo();
         for (UIWindow *w in AshteAllWindows()) {
             AshtePatchHierarchy(w, logo);
+            AshtePatchFloatingButton(w, logo);
         }
     } @catch (__unused NSException *e) {
     } @finally {
