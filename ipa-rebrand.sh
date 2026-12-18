@@ -1,90 +1,173 @@
-ashte_prepare_assets() {
-  mkdir -p dylib_out
-  if [[ -f "menu_icon.png" && ! -f "logo.png" ]]; then
-    cp -f "menu_icon.png" "logo.png"
-  elif [[ -f "logo.png" && ! -f "menu_icon.png" ]]; then
-    cp -f "logo.png" "menu_icon.png"
-  fi
-}
+#!/usr/bin/env bash
+set -euo pipefail
 
-ashte_embed_menu_icon_auto() {
-  local src_img=""
-  for candidate in "menu_icon.png" "logo.png" "img/menu_icon.png" "img/logo.png"; do
-    if [[ -f "$candidate" ]]; then
-      src_img="$candidate"
-      break
-    fi
-  done
+REPO="${REPO:-ios94/ipaashte}"
+FROM_TAG="${FROM_TAG:-V.1}"
+TO_TAG="${TO_TAG:-V.5}"
+MENU_TITLE="${MENU_TITLE:-AshteMobile}"
+MENU_COLOR_HEX="${MENU_COLOR_HEX:-1E64E8}"
+DYLIB_ONLY="${DYLIB_ONLY:-true}"
 
-  [[ -n "$src_img" && -f "AshteOverlay.m" ]] || return 0
+mkdir -p dylib_out
 
-  python3 - <<PY
-import base64, io, os, re
+B64_LOGO=""
+if [[ -f "menu_icon.png" ]]; then
+  B64_LOGO="$(python3 - <<'PY'
+import base64, io
 from PIL import Image
-
-img = Image.open("${src_img}").convert("RGBA")
-img = img.resize((128, 128), Image.Resampling.LANCZOS)
+img = Image.open("menu_icon.png").convert("RGBA").resize((128, 128), Image.Resampling.LANCZOS)
 buf = io.BytesIO()
 img.save(buf, format="PNG", optimize=True)
-b64 = base64.b64encode(buf.getvalue()).decode("ascii")
-
-p = "AshteOverlay.m"
-src = open(p, encoding="utf-8").read()
-
-title = os.environ.get("MENU_TITLE", "AshteMobile").replace("\\\\", "\\\\\\\\").replace('"', '\\\\"')
-color = re.sub(r'[^0-9A-Fa-f]', '', os.environ.get("MENU_COLOR_HEX", "1E64E8"))[:6] or "1E64E8"
-
-src = re.sub(r'static NSString \*const kAshteTitle = @"[^"]*";', f'static NSString *const kAshteTitle = @"{title}";', src)
-src = re.sub(r'static NSString \*const kAshteColorHex = @"[^"]*";', f'static NSString *const kAshteColorHex = @"{color}";', src)
-
-logo_line = f'static NSString *const kAshteEmbeddedLogoB64 = @"{b64}";'
-if "kAshteEmbeddedLogoB64" in src:
-    src = re.sub(r'static NSString \*const kAshteEmbeddedLogoB64 = @"[^"]*";', logo_line, src)
-else:
-    src = src.replace(
-        'static const NSInteger kAshteBadgeTag = 949494;',
-        'static const NSInteger kAshteBadgeTag = 949494;\n' + logo_line
-    )
-
-open(p, "w", encoding="utf-8").write(src)
-print("Embedded menu_icon.png into AshteOverlay.m, b64 length:", len(b64))
+print(base64.b64encode(buf.getvalue()).decode("ascii"))
 PY
+)"
+fi
+
+CLEAN_COLOR="$(printf '%s' "$MENU_COLOR_HEX" | tr -cd '0-9A-Fa-f' | cut -c1-6)"
+CLEAN_COLOR="${CLEAN_COLOR:-1E64E8}"
+SAFE_TITLE="$(printf '%s' "$MENU_TITLE" | sed 's/"/\\"/g')"
+
+cat > /tmp/AshteOverlay_build.m <<EOF
+#import <UIKit/UIKit.h>
+
+static NSString *const kAshteTitle = @"${SAFE_TITLE}";
+static NSString *const kAshteColorHex = @"${CLEAN_COLOR}";
+static NSString *const kAshteLogoB64 = @"${B64_LOGO}";
+static const NSInteger kAshteBadgeTag = 949494;
+
+static UIColor *AshteColorFromHex(NSString *hex) {
+    unsigned int rgb = 0;
+    if ([[NSScanner scannerWithString:hex] scanHexInt:&rgb]) {
+        return [UIColor colorWithRed:((rgb >> 16) & 0xFF) / 255.0
+                               green:((rgb >> 8) & 0xFF) / 255.0
+                                blue:(rgb & 0xFF) / 255.0
+                               alpha:0.95];
+    }
+    return [UIColor colorWithRed:0.12 green:0.39 blue:0.91 alpha:0.95];
 }
 
-ashte_build_overlay_dylib() {
-  local out_dylib="dylib_out/libashte_overlay.dylib"
-  ashte_prepare_assets
-
-  if [[ ! -f "AshteOverlay.m" ]]; then
-    echo "Warning: AshteOverlay.m not found."
-    return 0
-  fi
-
-  ashte_embed_menu_icon_auto
-
-  local sdk
-  sdk="$(xcrun --sdk iphoneos --show-sdk-path)"
-  clang -dynamiclib -fobjc-arc -isysroot "$sdk" \
-    -target arm64-apple-ios13.0 \
-    -framework UIKit -framework Foundation \
-    AshteOverlay.m -o "$out_dylib"
-
-  cp -f "$out_dylib" "dylib_out/libashte.dylib"
+static NSArray<UIWindow *> *AshteAllWindows(void) {
+    NSMutableArray<UIWindow *> *wins = [NSMutableArray array];
+    if (@available(iOS 13.0, *)) {
+        for (UIScene *scene in UIApplication.sharedApplication.connectedScenes) {
+            if ([scene isKindOfClass:[UIWindowScene class]]) {
+                for (UIWindow *w in ((UIWindowScene *)scene).windows) {
+                    if (!w.hidden && w.alpha > 0.01) [wins addObject:w];
+                }
+            }
+        }
+    }
+    if (wins.count == 0) {
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+        for (UIWindow *w in UIApplication.sharedApplication.windows) {
+            if (!w.hidden && w.alpha > 0.01) [wins addObject:w];
+        }
+#pragma clang diagnostic pop
+    }
+    return wins;
 }
 
-ashte_inject_app_bundle() {
-  local app_dir="$1"
-  local dylib_src="dylib_out/libashte_overlay.dylib"
-
-  [[ -d "$app_dir" ]] || return 0
-
-  if [[ -f "menu_icon.png" ]]; then
-    cp -f "menu_icon.png" "$app_dir/menu_icon.png"
-    cp -f "menu_icon.png" "$app_dir/AshteLogo.png"
-  fi
-
-  if [[ -f "$dylib_src" ]]; then
-    mkdir -p "$app_dir/Frameworks"
-    cp -f "$dylib_src" "$app_dir/Frameworks/libashte_overlay.dylib"
-  fi
+static UIImage *AshteLoadLogo(void) {
+    if (kAshteLogoB64.length > 32) {
+        NSData *d = [[NSData alloc] initWithBase64EncodedString:kAshteLogoB64
+                                                     options:NSDataBase64DecodingIgnoreUnknownCharacters];
+        if (d.length > 0) return [UIImage imageWithData:d];
+    }
+    return nil;
 }
+
+static BOOL AshteIsOldBrand(NSString *txt) {
+    if (!txt.length) return NO;
+    NSString *norm = [[txt lowercaseString] stringByReplacingOccurrencesOfString:@"0" withString:@"o"];
+    return [norm containsString:@"checkover"];
+}
+
+static void AshtePatchViews(UIView *root) {
+    if (!root || root.hidden || root.alpha < 0.05) return;
+    for (UIView *sub in root.subviews) {
+        if ([sub isKindOfClass:[UILabel class]]) {
+            UILabel *lbl = (UILabel *)sub;
+            if (AshteIsOldBrand(lbl.text)) {
+                lbl.text = kAshteTitle;
+                lbl.textColor = UIColor.whiteColor;
+            }
+        }
+        AshtePatchViews(sub);
+    }
+}
+
+static void AshteEnsureBadge(UIWindow *win, UIImage *logo) {
+    if (!win) return;
+    AshtePatchViews(win);
+
+    UIView *existing = [win viewWithTag:kAshteBadgeTag];
+    if (existing) {
+        [win bringSubviewToFront:existing];
+        return;
+    }
+
+    UIView *badge = [[UIView alloc] initWithFrame:CGRectMake(14, 54, 168, 36)];
+    badge.tag = kAshteBadgeTag;
+    badge.backgroundColor = AshteColorFromHex(kAshteColorHex);
+    badge.layer.cornerRadius = 18.0;
+    badge.layer.masksToBounds = YES;
+    badge.userInteractionEnabled = NO;
+
+    CGFloat x = 12.0;
+    if (logo) {
+        UIImageView *iv = [[UIImageView alloc] initWithFrame:CGRectMake(5, 5, 26, 26)];
+        iv.image = logo;
+        iv.contentMode = UIViewContentModeScaleAspectFill;
+        iv.layer.cornerRadius = 13.0;
+        iv.layer.masksToBounds = YES;
+        [badge addSubview:iv];
+        x = 37.0;
+    }
+
+    UILabel *lbl = [[UILabel alloc] initWithFrame:CGRectMake(x, 0, badge.bounds.size.width - x - 8, 36)];
+    lbl.text = kAshteTitle;
+    lbl.textColor = UIColor.whiteColor;
+    lbl.font = [UIFont boldSystemFontOfSize:13.0];
+    lbl.adjustsFontSizeToFitWidth = YES;
+    lbl.minimumScaleFactor = 0.75;
+    [badge addSubview:lbl];
+
+    [win addSubview:badge];
+}
+
+static void AshteTick(void) {
+    dispatch_async(dispatch_get_main_queue(), ^{
+        @try {
+            UIImage *logo = AshteLoadLogo();
+            for (UIWindow *w in AshteAllWindows()) {
+                AshteEnsureBadge(w, logo);
+            }
+        } @catch (__unused NSException *e) {}
+    });
+}
+
+__attribute__((constructor))
+static void AshteInit(void) {
+    AshteTick();
+    for (int i = 1; i <= 8; i++) {
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(i * 1.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+            AshteTick();
+        });
+    }
+}
+EOF
+
+SDK="$(xcrun --sdk iphoneos --show-sdk-path)"
+clang -dynamiclib -fobjc-arc -isysroot "$SDK" \
+  -target arm64-apple-ios13.0 \
+  -framework UIKit -framework Foundation \
+  /tmp/AshteOverlay_build.m -o dylib_out/libashte_overlay.dylib
+
+cp -f dylib_out/libashte_overlay.dylib dylib_out/libashte.dylib
+ls -lh dylib_out/
+
+if [[ "${DYLIB_ONLY}" == "true" ]]; then
+  echo "Done: DYLIB_ONLY=true"
+  exit 0
+fi
