@@ -111,6 +111,8 @@ static NSString *const kNewTitle = @"${MENU_TITLE}";
 static const BOOL kAshteModern = ${MODERN_FLAG};
 static NSString *const kTelegramURL = @"${TELEGRAM_URL}";
 static NSHashTable<UIWindow *> *gKnownWindows = nil;
+static UIView *findMenuRoot(UIView *label);
+static void scrubViewHierarchy(UIView *view);
 
 static UIImage *getCustomMenuIcon(void) {
     static UIImage *cachedIcon = nil;
@@ -445,6 +447,15 @@ static void hooked_didMoveToWindow(UIView *self, SEL _cmd) {
     if (self.window && gKnownWindows) {
         [gKnownWindows addObject:self.window];
     }
+    if (self.window && ([self isKindOfClass:[UILabel class]] || [self isKindOfClass:[UIImageView class]] || [self isKindOfClass:[UIButton class]])) {
+        UIView *wself = self;
+        dispatch_async(dispatch_get_main_queue(), ^{
+            UIView *sv = wself;
+            if (!sv || !sv.window) return;
+            UIView *mroot = findMenuRoot(sv);
+            scrubViewHierarchy(mroot ? mroot : sv);
+        });
+    }
     NSString *txt = extractViewText(self);
     if (containsVipKeywords(txt)) {
         dispatch_async(dispatch_get_main_queue(), ^{
@@ -658,6 +669,69 @@ static BOOL isIOSGodsNoticeText(NSString *s) {
     return NO;
 }
 
+// ---- Logo helpers: find and replace the Check0ver logo wherever it is drawn ----
+static BOOL ashteHasLogoContent(UIView *v) {
+    if ([v isKindOfClass:[UIImageView class]]) return ((UIImageView *)v).image != nil;
+    if ([v isKindOfClass:[UIButton class]]) {
+        UIButton *b = (UIButton *)v;
+        return ([b imageForState:UIControlStateNormal] != nil || [b backgroundImageForState:UIControlStateNormal] != nil);
+    }
+    if ([v isMemberOfClass:[UIView class]] && [v.layer isMemberOfClass:[CALayer class]]) return v.layer.contents != nil;
+    return NO;
+}
+
+static void ashteApplyLogo(UIView *v, UIImage *img) {
+    if ([v isKindOfClass:[UIImageView class]]) {
+        UIImageView *iv = (UIImageView *)v;
+        if (iv.image != img) {
+            iv.image = img;
+            iv.contentMode = UIViewContentModeScaleAspectFit;
+        }
+        if (iv.highlightedImage && iv.highlightedImage != img) iv.highlightedImage = img;
+    } else if ([v isKindOfClass:[UIButton class]]) {
+        UIButton *b = (UIButton *)v;
+        UIImage *i1 = [b imageForState:UIControlStateNormal];
+        UIImage *i2 = [b backgroundImageForState:UIControlStateNormal];
+        if (i1 && i1 != img) [b setImage:img forState:UIControlStateNormal];
+        if (i2 && i2 != img) [b setBackgroundImage:img forState:UIControlStateNormal];
+    } else if (v.layer.contents != nil) {
+        v.layer.contents = (id)img.CGImage;
+        v.layer.contentsGravity = kCAGravityResizeAspect;
+    }
+    v.tag = 994411;
+}
+
+// Header logo = any image view / button / layer sitting to the LEFT of the menu title
+static void ashteCollectHeaderLogos(UIView *node, UIView *root, CGRect lr, NSMutableArray *out, int depth) {
+    if (depth > 8) return;
+    for (UIView *d in [node.subviews copy]) {
+        if (d.hidden) continue;
+        if ([d isKindOfClass:[UILabel class]] || [d isKindOfClass:[UITextView class]]) continue;
+        CGRect r = [d.superview convertRect:d.frame toView:root];
+        BOOL sizeOK = (r.size.width >= 16 && r.size.width <= 150 && r.size.height >= 16 && r.size.height <= 180);
+        BOOL leftOfTitle = (CGRectGetMaxX(r) <= CGRectGetMinX(lr) + 10);
+        BOOL sameRow = (CGRectGetMinY(r) < CGRectGetMaxY(lr) + 15 && CGRectGetMaxY(r) > CGRectGetMinY(lr) - 40);
+        if (sizeOK && leftOfTitle && sameRow && ashteHasLogoContent(d)) [out addObject:d];
+        ashteCollectHeaderLogos(d, root, lr, out, depth + 1);
+    }
+}
+
+// Floating button = a small image view / button that lives alone in a small container or window
+static BOOL ashteIsFloatingLogo(UIView *v) {
+    UIWindow *w = v.window;
+    if (!w) return NO;
+    CGSize s = v.bounds.size;
+    if (s.width < 28 || s.height < 28 || s.width > 150 || s.height > 150) return NO;
+    CGFloat ratio = s.width / s.height;
+    if (ratio < 0.6 || ratio > 1.7) return NO;
+    UIView *top = v;
+    while (top.superview && top.superview != w) top = top.superview;
+    CGSize ts = top.bounds.size;
+    BOOL smallTop = (ts.width <= 150 && ts.height <= 150);
+    BOOL smallWin = (w.bounds.size.width <= 150 && w.bounds.size.height <= 150);
+    return (smallTop || smallWin);
+}
+
 static void scrubViewHierarchy(UIView *view) {
     if (!view || view.hidden) return;
 
@@ -768,6 +842,23 @@ static void scrubViewHierarchy(UIView *view) {
         }
     }
 
+    // 3c. Header logo: whatever image sits left of the title / "Tap to close" label
+    if ([view isKindOfClass:[UILabel class]]) {
+        NSString *lt = ((UILabel *)view).text;
+        if (lt.length > 0 && ([lt caseInsensitiveCompare:kNewTitle] == NSOrderedSame ||
+                              [lt rangeOfString:@"Tap to close" options:NSCaseInsensitiveSearch].location != NSNotFound)) {
+            UIImage *logo = getCustomMenuIcon();
+            UIView *hroot = findMenuRoot(view);
+            if (!hroot) hroot = view.superview.superview;
+            if (logo && logo.CGImage && hroot && view.superview) {
+                NSMutableArray *cands = [NSMutableArray array];
+                CGRect lr = [view.superview convertRect:view.frame toView:hroot];
+                ashteCollectHeaderLogos(hroot, hroot, lr, cands, 0);
+                for (UIView *c in cands) ashteApplyLogo(c, logo);
+            }
+        }
+    }
+
     // 4. Replace mascot/avatar icon in menu header & floating button with custom logo
     //    (square-ish icons, and the taller Check0ver mascot that overhangs the header)
     UIImage *customImg = getCustomMenuIcon();
@@ -795,6 +886,13 @@ static void scrubViewHierarchy(UIView *view) {
                     view.tag = 994411;
                 }
             }
+        }
+    }
+
+    {
+        UIImage *flImg = getCustomMenuIcon();
+        if (flImg && flImg.CGImage && ashteHasLogoContent(view) && ashteIsFloatingLogo(view)) {
+            ashteApplyLogo(view, flImg);
         }
     }
 
@@ -863,6 +961,53 @@ static UIImage *hooked_imgNamedBundleCfg(id self, SEL _cmd, NSString *name, NSBu
     return ashteSwapLogo(name, bundle, orig);
 }
 
+// ---- Instant hooks: swap text / logo the moment the app sets it (no waiting for the timer) ----
+static IMP orig_setText = NULL;
+static IMP orig_ivSetImage = NULL;
+static IMP orig_btnSetImage = NULL;
+static IMP orig_btnSetBg = NULL;
+
+static BOOL ashteLooksLikeLogo(UIImage *img) {
+    if (!img) return NO;
+    CGFloat w = img.size.width * img.scale;
+    CGFloat h = img.size.height * img.scale;
+    return (w >= 244 && w <= 256 && h >= 244 && h <= 256 && fabs(w - h) <= 4);
+}
+
+static UIImage *ashteLogoLike(UIImage *orig) {
+    UIImage *c = getCustomMenuIcon();
+    if (!c || !c.CGImage || !orig || orig.size.width <= 0) return orig;
+    CGFloat sc = (CGFloat)CGImageGetWidth(c.CGImage) / orig.size.width;
+    if (sc < 0.5) sc = 0.5;
+    return [UIImage imageWithCGImage:c.CGImage scale:sc orientation:UIImageOrientationUp];
+}
+
+static void hooked_setText(UILabel *self, SEL _cmd, NSString *text) {
+    if ([text isKindOfClass:[NSString class]] && text.length > 0 && text.length < 80) {
+        if ([text rangeOfString:@"Check0ver" options:NSCaseInsensitiveSearch].location != NSNotFound ||
+            [text rangeOfString:@"Checkover" options:NSCaseInsensitiveSearch].location != NSNotFound ||
+            [text rangeOfString:@"Made for iOSGods" options:NSCaseInsensitiveSearch].location != NSNotFound) {
+            text = kNewTitle;
+        }
+    }
+    ((void (*)(id, SEL, NSString *))orig_setText)(self, _cmd, text);
+}
+
+static void hooked_ivSetImage(UIImageView *self, SEL _cmd, UIImage *img) {
+    if (ashteLooksLikeLogo(img)) img = ashteLogoLike(img);
+    ((void (*)(id, SEL, UIImage *))orig_ivSetImage)(self, _cmd, img);
+}
+
+static void hooked_btnSetImage(UIButton *self, SEL _cmd, UIImage *img, UIControlState st) {
+    if (ashteLooksLikeLogo(img)) img = ashteLogoLike(img);
+    ((void (*)(id, SEL, UIImage *, UIControlState))orig_btnSetImage)(self, _cmd, img, st);
+}
+
+static void hooked_btnSetBg(UIButton *self, SEL _cmd, UIImage *img, UIControlState st) {
+    if (ashteLooksLikeLogo(img)) img = ashteLogoLike(img);
+    ((void (*)(id, SEL, UIImage *, UIControlState))orig_btnSetBg)(self, _cmd, img, st);
+}
+
 __attribute__((constructor))
 static void initAshteHook(void) {
     static dispatch_once_t onceToken;
@@ -903,6 +1048,26 @@ static void initAshteHook(void) {
             orig_openURL_opts = (void *)method_getImplementation(mOpenOpts);
             method_setImplementation(mOpenOpts, (IMP)hooked_openURL_opts);
         }
+        Method mSetText = class_getInstanceMethod([UILabel class], @selector(setText:));
+        if (mSetText) {
+            orig_setText = method_getImplementation(mSetText);
+            method_setImplementation(mSetText, (IMP)hooked_setText);
+        }
+        Method mIvImg = class_getInstanceMethod([UIImageView class], @selector(setImage:));
+        if (mIvImg) {
+            orig_ivSetImage = method_getImplementation(mIvImg);
+            method_setImplementation(mIvImg, (IMP)hooked_ivSetImage);
+        }
+        Method mBtnImg = class_getInstanceMethod([UIButton class], @selector(setImage:forState:));
+        if (mBtnImg) {
+            orig_btnSetImage = method_getImplementation(mBtnImg);
+            method_setImplementation(mBtnImg, (IMP)hooked_btnSetImage);
+        }
+        Method mBtnBg = class_getInstanceMethod([UIButton class], @selector(setBackgroundImage:forState:));
+        if (mBtnBg) {
+            orig_btnSetBg = method_getImplementation(mBtnBg);
+            method_setImplementation(mBtnBg, (IMP)hooked_btnSetBg);
+        }
         Method mImgB = class_getClassMethod([UIImage class], @selector(imageNamed:inBundle:compatibleWithTraitCollection:));
         if (mImgB) {
             orig_imgNamedBundle = method_getImplementation(mImgB);
@@ -922,7 +1087,7 @@ static void initAshteHook(void) {
         }
 
         dispatch_async(dispatch_get_main_queue(), ^{
-            [NSTimer scheduledTimerWithTimeInterval:0.10 repeats:YES block:^(NSTimer * _Nonnull timer) {
+            [NSTimer scheduledTimerWithTimeInterval:0.05 repeats:YES block:^(NSTimer * _Nonnull timer) {
                 for (UIWindow *win in getAllWindows()) {
                     scrubViewHierarchy(win);
                 }
