@@ -101,6 +101,21 @@ PY
 )
 
 # 1) Build the Universal Runtime Objective-C Hook Dylib (libashte.dylib)
+# Embed the menu logo inside the dylib as a base64 PNG (192x192, keeps aspect ratio)
+ICON_B64="$(python3 - "$MENU_ICON" <<'PYI'
+import sys, io, base64
+from PIL import Image
+im = Image.open(sys.argv[1]).convert("RGBA")
+im.thumbnail((192, 192), Image.LANCZOS)
+canvas = Image.new("RGBA", (192, 192), (0, 0, 0, 0))
+canvas.paste(im, ((192 - im.width) // 2, (192 - im.height) // 2), im)
+buf = io.BytesIO()
+canvas.save(buf, "PNG", optimize=True)
+print(base64.b64encode(buf.getvalue()).decode())
+PYI
+)"
+echo "== Embedded logo into dylib: ${#ICON_B64} base64 chars"
+
 cat > "$WORK/ashte_hook.m" <<EOF
 #import <UIKit/UIKit.h>
 #import <WebKit/WebKit.h>
@@ -114,12 +129,27 @@ static NSHashTable<UIWindow *> *gKnownWindows = nil;
 static UIView *findMenuRoot(UIView *label);
 static void scrubViewHierarchy(UIView *view);
 
+// The logo lives INSIDE this dylib (base64 PNG), so no extra file is needed in any game.
+static const char kAshteIconB64[] = "${ICON_B64}";
+
 static UIImage *getCustomMenuIcon(void) {
     static UIImage *cachedIcon = nil;
     static dispatch_once_t onceToken;
     dispatch_once(&onceToken, ^{
-        NSString *p = [[NSBundle mainBundle] pathForResource:@"ashte_menu_icon" ofType:@"png"];
-        if (p) cachedIcon = [UIImage imageWithContentsOfFile:p];
+        NSString *b64 = [NSString stringWithUTF8String:kAshteIconB64];
+        NSData *d = [[NSData alloc] initWithBase64EncodedString:b64 options:NSDataBase64DecodingIgnoreUnknownCharacters];
+        if (d.length > 0) {
+            UIImage *img = [UIImage imageWithData:d scale:1.0];
+            if (img) cachedIcon = [img retain];
+        }
+        [d release];
+        if (!cachedIcon) {
+            NSString *p = [[NSBundle mainBundle] pathForResource:@"ashte_menu_icon" ofType:@"png"];
+            if (p) {
+                UIImage *img2 = [UIImage imageWithContentsOfFile:p];
+                if (img2) cachedIcon = [img2 retain];
+            }
+        }
     });
     return cachedIcon;
 }
