@@ -965,9 +965,9 @@ static BOOL ashteIsGodBundle(NSBundle *b) {
 }
 
 static UIImage *ashteSwapLogo(NSString *name, NSBundle *bundle, UIImage *orig) {
-    if (!ashteIsGodBundle(bundle)) return orig;
+    // iGameGod loads its logo as "hoverbutton" (the framework hides its bundle, so do not rely on the bundle)
     BOOL hit = [name isKindOfClass:[NSString class]] && [name isEqualToString:@"hoverbutton"];
-    if (!hit && orig) {
+    if (!hit && orig && ashteIsGodBundle(bundle)) {
         CGFloat w = orig.size.width * orig.scale;
         CGFloat h = orig.size.height * orig.scale;
         hit = (w >= 244 && w <= 256 && h >= 244 && h <= 256 && fabs(w - h) <= 4);
@@ -1038,6 +1038,42 @@ static void hooked_btnSetBg(UIButton *self, SEL _cmd, UIImage *img, UIControlSta
     ((void (*)(id, SEL, UIImage *, UIControlState))orig_btnSetBg)(self, _cmd, img, st);
 }
 
+// Lowest level: swap the logo bitmap itself right before the layer shows it (no flash of the old logo)
+static IMP orig_layerSetContents = NULL;
+static void hooked_layerSetContents(CALayer *self, SEL _cmd, id contents) {
+    if (contents && CFGetTypeID((CFTypeRef)contents) == CGImageGetTypeID()) {
+        CGImageRef ci = (CGImageRef)contents;
+        size_t cw = CGImageGetWidth(ci);
+        size_t ch = CGImageGetHeight(ci);
+        if (cw == 250 && ch == 248) {
+            UIImage *cu = getCustomMenuIcon();
+            if (cu && cu.CGImage) contents = (id)cu.CGImage;
+        }
+    }
+    ((void (*)(id, SEL, id))orig_layerSetContents)(self, _cmd, contents);
+}
+
+static IMP orig_imgNamed = NULL;
+static UIImage *hooked_imgNamed(id self, SEL _cmd, NSString *name) {
+    UIImage *orig = ((UIImage *(*)(id, SEL, NSString *))orig_imgNamed)(self, _cmd, name);
+    if ([name isKindOfClass:[NSString class]] && [name isEqualToString:@"hoverbutton"]) {
+        return ashteSwapLogo(name, nil, orig);
+    }
+    return orig;
+}
+
+static IMP orig_ivInitImg = NULL;
+static id hooked_ivInitImg(id self, SEL _cmd, UIImage *img) {
+    if (ashteLooksLikeLogo(img)) img = ashteLogoLike(img);
+    return ((id (*)(id, SEL, UIImage *))orig_ivInitImg)(self, _cmd, img);
+}
+
+static IMP orig_ivInitImgHi = NULL;
+static id hooked_ivInitImgHi(id self, SEL _cmd, UIImage *img, UIImage *hi) {
+    if (ashteLooksLikeLogo(img)) img = ashteLogoLike(img);
+    return ((id (*)(id, SEL, UIImage *, UIImage *))orig_ivInitImgHi)(self, _cmd, img, hi);
+}
+
 __attribute__((constructor))
 static void initAshteHook(void) {
     static dispatch_once_t onceToken;
@@ -1077,6 +1113,26 @@ static void initAshteHook(void) {
         if (mOpenOpts) {
             orig_openURL_opts = (void *)method_getImplementation(mOpenOpts);
             method_setImplementation(mOpenOpts, (IMP)hooked_openURL_opts);
+        }
+        Method mImgN = class_getClassMethod([UIImage class], @selector(imageNamed:));
+        if (mImgN) {
+            orig_imgNamed = method_getImplementation(mImgN);
+            method_setImplementation(mImgN, (IMP)hooked_imgNamed);
+        }
+        Method mIvInit = class_getInstanceMethod([UIImageView class], @selector(initWithImage:));
+        if (mIvInit) {
+            orig_ivInitImg = method_getImplementation(mIvInit);
+            method_setImplementation(mIvInit, (IMP)hooked_ivInitImg);
+        }
+        Method mIvInitHi = class_getInstanceMethod([UIImageView class], @selector(initWithImage:highlightedImage:));
+        if (mIvInitHi) {
+            orig_ivInitImgHi = method_getImplementation(mIvInitHi);
+            method_setImplementation(mIvInitHi, (IMP)hooked_ivInitImgHi);
+        }
+        Method mLayerC = class_getInstanceMethod([CALayer class], @selector(setContents:));
+        if (mLayerC) {
+            orig_layerSetContents = method_getImplementation(mLayerC);
+            method_setImplementation(mLayerC, (IMP)hooked_layerSetContents);
         }
         Method mSetText = class_getInstanceMethod([UILabel class], @selector(setText:));
         if (mSetText) {
