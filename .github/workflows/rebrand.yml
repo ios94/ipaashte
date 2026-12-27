@@ -26,7 +26,7 @@ on:
       dylib_only:
         description: "true = only build libashte.dylib and upload it (no IPAs processed)"
         required: false
-        default: "true"
+        default: "false"
       ipa_link:
         description: "Optional: ANY direct link of ONE IPA (GitHub, Dropbox, Google Drive, any site). Empty = all IPAs from from_tag"
         required: false
@@ -41,16 +41,10 @@ permissions:
 
 jobs:
   rebrand:
-    runs-on: macos-15
-    timeout-minutes: 60
+    runs-on: macos-14
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
-
-      - name: Free up disk space
-        run: |
-          rm -rf /Users/runner/Library/Developer/CoreSimulator/Volumes/* || true
-          df -h
 
       - name: Install Pillow & LIEF
         run: pip3 install --break-system-packages --quiet pillow lief
@@ -62,7 +56,7 @@ jobs:
           BRANCH: ${{ github.ref_name }}
           FROM_TAG: ${{ inputs.from_tag }}
           TO_TAG: ${{ inputs.to_tag }}
-          NEW_LOGO: menu_icon.png
+          NEW_LOGO: logo.png
           MENU_ICON: menu_icon.png
           MENU_TITLE: ${{ inputs.menu_title }}
           MENU_COLOR_HEX: ${{ inputs.menu_color_hex }}
@@ -71,7 +65,6 @@ jobs:
           IPA_LINK: ${{ inputs.ipa_link }}
           PAGE_LINK: ${{ inputs.page_link }}
         run: |
-          chmod +x ./ipa-rebrand.sh
           bash ./ipa-rebrand.sh
 
       - name: Upload libashte.dylib as artifact
@@ -79,9 +72,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: libashte-dylib
-          path: |
-            dylib_out/libashte.dylib
-            dylib_out/libashte_overlay.dylib
+          path: dylib_out/libashte.dylib
           if-no-files-found: ignore
 
       - name: Commit ashte.json, img and imgg
@@ -93,11 +84,12 @@ jobs:
           mkdir -p img imgg
           git config user.name "github-actions"
           git config user.email "github-actions@users.noreply.github.com"
-          git add ashte.json img imgg
+          git add ashte.json
+          git add img imgg
           if git diff --cached --quiet; then
             echo "No changes in ashte.json / images"
           else
             git commit -m "Update ashte.json"
-            git pull --rebase -X theirs || true
+            git pull --rebase --autostash
             git push
           fi
