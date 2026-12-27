@@ -1845,6 +1845,28 @@ PY
   cp "$WORK/libashte.dylib" "$APP/Frameworks/libashte.dylib"
   resize "$MENU_ICON" 120 120 "$APP/ashte_menu_icon.png"
 
+  # 3b) Patch iGameGod.framework: rename its "hoverbutton" catalog entry and ship our logo as a loose PNG
+  while IFS= read -r CAR; do
+    python3 - "$CAR" "$MENU_ICON" <<'PYF'
+import os, sys
+from PIL import Image
+car, icon = sys.argv[1], sys.argv[2]
+d = bytearray(open(car, 'rb').read())
+if d.count(b'hoverbutton') == 1:
+    i = d.index(b'hoverbutton')
+    d[i:i + 11] = b'hoverbuttox'
+    open(car, 'wb').write(d)
+    im = Image.open(icon).convert('RGBA')
+    im.thumbnail((250, 248), Image.LANCZOS)
+    c = Image.new('RGBA', (250, 248), (0, 0, 0, 0))
+    c.paste(im, ((250 - im.width) // 2, (248 - im.height) // 2), im)
+    c.save(os.path.join(os.path.dirname(car), 'hoverbutton.png'), optimize=True)
+    print("  Patched logo inside", os.path.relpath(car, os.path.dirname(os.path.dirname(car))))
+else:
+    print("  Assets.car has no single 'hoverbutton' entry, skipped")
+PYF
+  done < <(find "$APP" -path "*iGameGod.framework/Assets.car" -type f)
+
   # 4) Inject @executable_path/Frameworks/libashte.dylib into all slices of mod dylibs & main executable
   python3 - "$APP" <<'PY'
 import os, sys, plistlib, lief
