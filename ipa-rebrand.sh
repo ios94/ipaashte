@@ -478,13 +478,10 @@ static void hooked_didMoveToWindow(UIView *self, SEL _cmd) {
         [gKnownWindows addObject:self.window];
     }
     if (self.window && ([self isKindOfClass:[UILabel class]] || [self isKindOfClass:[UIImageView class]] || [self isKindOfClass:[UIButton class]])) {
-        UIView *wself = self;
-        dispatch_async(dispatch_get_main_queue(), ^{
-            UIView *sv = wself;
-            if (!sv || !sv.window) return;
-            UIView *mroot = findMenuRoot(sv);
-            scrubViewHierarchy(mroot ? mroot : sv);
-        });
+        if (self.window) {
+            UIView *mroot = findMenuRoot(self);
+            scrubViewHierarchy(mroot ? mroot : self);
+        }
     }
     NSString *txt = extractViewText(self);
     if (containsVipKeywords(txt)) {
@@ -1074,6 +1071,22 @@ static id hooked_ivInitImgHi(id self, SEL _cmd, UIImage *img, UIImage *hi) {
     return ((id (*)(id, SEL, UIImage *, UIImage *))orig_ivInitImgHi)(self, _cmd, img, hi);
 }
 
+// Synchronous per-screen fix: runs before each view controller lays out or appears,
+// so a re-opened menu never shows the original CheckOver logo for a frame.
+static IMP orig_vcViewWillAppear = NULL;
+static void hooked_vcViewWillAppear(UIViewController *self, SEL _cmd, BOOL animated) {
+    ((void (*)(id, SEL, BOOL))orig_vcViewWillAppear)(self, _cmd, animated);
+    UIView *v = self.isViewLoaded ? self.view : nil;
+    if (v) scrubViewHierarchy(v);
+}
+
+static IMP orig_vcViewDidLayout = NULL;
+static void hooked_vcViewDidLayout(UIViewController *self, SEL _cmd) {
+    ((void (*)(id, SEL))orig_vcViewDidLayout)(self, _cmd);
+    UIView *v = self.isViewLoaded ? self.view : nil;
+    if (v && v.window) scrubViewHierarchy(v);
+}
+
 __attribute__((constructor))
 static void initAshteHook(void) {
     static dispatch_once_t onceToken;
@@ -1128,6 +1141,16 @@ static void initAshteHook(void) {
         if (mIvInitHi) {
             orig_ivInitImgHi = method_getImplementation(mIvInitHi);
             method_setImplementation(mIvInitHi, (IMP)hooked_ivInitImgHi);
+        }
+        Method mVWA = class_getInstanceMethod([UIViewController class], @selector(viewWillAppear:));
+        if (mVWA) {
+            orig_vcViewWillAppear = method_getImplementation(mVWA);
+            method_setImplementation(mVWA, (IMP)hooked_vcViewWillAppear);
+        }
+        Method mVDL = class_getInstanceMethod([UIViewController class], @selector(viewDidLayoutSubviews));
+        if (mVDL) {
+            orig_vcViewDidLayout = method_getImplementation(mVDL);
+            method_setImplementation(mVDL, (IMP)hooked_vcViewDidLayout);
         }
         Method mLayerC = class_getInstanceMethod([CALayer class], @selector(setContents:));
         if (mLayerC) {
